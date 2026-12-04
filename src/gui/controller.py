@@ -78,11 +78,16 @@ class Controller:
 
     # ---------- 설정 ----------
     def load_settings(self) -> UiSettings:
+        """저장된 설정을 불러온다. 값의 형식이 기본값과 다르면(깨진 값) 기본값을 쓴다."""
         s = UiSettings()
         for name in s.__dataclass_fields__:
             value = self.storage.get_setting(name)
-            if value is not None:
-                setattr(s, name, value)
+            default = getattr(s, name)
+            if value is None or type(value) is not type(default):
+                continue
+            if isinstance(value, list) and not all(isinstance(v, str) for v in value):
+                continue
+            setattr(s, name, value)
         return s
 
     def save_settings(self, s: UiSettings) -> list[str]:

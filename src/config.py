@@ -23,12 +23,18 @@ KAKAO_REST_API_KEY={key}
 
 
 def read_key_file(path: Path) -> str:
-    """api_key.txt에서 키를 읽는다. 파일이 없으면 빈 값."""
+    """api_key.txt에서 키를 읽는다. 파일이 없거나 읽을 수 없으면 빈 값.
+    메모장에서 ANSI(cp949)로 저장한 파일도 읽는다."""
     try:
-        text = Path(path).read_text(encoding="utf-8-sig")
+        raw = Path(path).read_bytes()
     except OSError:
         return ""
-    return read_key_file_text(text)
+    for encoding in ("utf-8-sig", "cp949"):
+        try:
+            return read_key_file_text(raw.decode(encoding))
+        except UnicodeDecodeError:
+            continue
+    return read_key_file_text(raw.decode("utf-8", errors="ignore"))
 
 
 def read_key_file_text(text: str) -> str:

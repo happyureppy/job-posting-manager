@@ -43,9 +43,10 @@ class UsageCounter:
 
     def _load(self) -> dict:
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+        return data if isinstance(data, dict) else {}
 
     def used_today(self) -> int:
         return self._load().get(date.today().isoformat(), 0)
@@ -95,9 +96,13 @@ class KakaoClient:
             raise ApiError("failed", "응답이 JSON이 아님") from e
 
     @staticmethod
-    def _first_lat_lng(data: dict) -> Optional[tuple[float, float]]:
-        docs = data.get("documents") or []
-        return (float(docs[0]["y"]), float(docs[0]["x"])) if docs else None
+    def _first_lat_lng(data) -> Optional[tuple[float, float]]:
+        """검색 결과 첫 번째의 (위도, 경도). 결과가 없으면 None, 형식이 이상하면 ApiError('failed')."""
+        try:
+            docs = data.get("documents") or []
+            return (float(docs[0]["y"]), float(docs[0]["x"])) if docs else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as e:
+            raise ApiError("failed", f"좌표 응답 형식이 다름: {e!r}") from e
 
     # ---- 좌표 찾기 ----
     def geocode_address(self, address: str) -> Optional[tuple[float, float]]:
@@ -129,14 +134,18 @@ class KakaoClient:
         return parse_transit(data)
 
 
-def parse_transit(data: dict) -> tuple[Optional[int], str]:
+def parse_transit(data) -> tuple[Optional[int], str]:
     """대중교통 응답 → (가장 짧은 경로의 분, 상태). 실패를 0분으로 바꾸지 않는다."""
+    if not isinstance(data, dict):
+        return None, "failed"
     status = str(data.get("status", "OK")).upper()
     if status in NO_ROUTE_STATUSES:
         return None, "no_route"
     if status != "OK":
         return None, "failed"
-    seconds = [t for route in data.get("routes") or []
+    routes = data.get("routes")
+    routes = [r for r in routes if isinstance(r, dict)] if isinstance(routes, list) else []
+    seconds = [t for route in routes
                if isinstance(t := (route.get("properties") or {}).get("totalTime"), (int, float)) and t > 0]
     if not seconds:
         return None, "no_route"

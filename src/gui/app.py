@@ -14,7 +14,7 @@ from datetime import datetime
 from tkinter import messagebox, ttk
 
 import config
-from errlog import log_exception, short
+from errlog import hint, log_exception, short
 from gui.controller import Controller
 from gui.tabs import LatestTab, SavedTab, SettingsTab
 from models import SITE_NAMES, Job
@@ -22,9 +22,13 @@ from pipeline import collect
 
 
 def _error_text(where: str, exc: BaseException, prefix: str = "") -> str:
-    """오류를 로그 파일에 남기고 화면에 보일 문구를 만든다."""
-    path = log_exception(where, exc)
-    return f"{prefix}{short(exc)}\n\n자세한 내용: data\\logs\\{path.name}"
+    """오류를 로그 파일에 남기고 화면에 보일 문구를 만든다: 한 줄 요약, 할 일 안내, 로그 위치."""
+    try:
+        where_log = f"data\\logs\\{log_exception(where, exc).name}"
+    except OSError:                       # 로그 파일조차 못 쓰는 경우에도 화면 안내는 한다
+        where_log = "(로그 파일을 쓸 수 없음)"
+    tip = hint(exc)
+    return f"{prefix}{short(exc)}" + (f"\n\n{tip}" if tip else "") + f"\n\n자세한 내용: {where_log}"
 
 
 class App(tk.Tk):
@@ -33,7 +37,10 @@ class App(tk.Tk):
         self.title("국내 채용공고 수집과 지원 관리")
         self.geometry("1280x820")
         self.minsize(1000, 640)
-        config.ensure_key_file()  # 처음 실행이면 빈 api_key.txt를 만들어 둔다
+        try:
+            config.ensure_key_file()  # 처음 실행이면 빈 api_key.txt를 만들어 둔다
+        except OSError as e:          # 폴더에 쓸 수 없어도 프로그램은 켠다 (키는 설정 탭에서 다시 저장 가능)
+            log_exception("api_key.txt 만들기", e)
         self.ctrl = Controller()
         self.q: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
@@ -55,7 +62,20 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.refresh()
         self.status(f"저장 공고 {len(self.ctrl.saved)}건을 불러왔습니다. '수집 시작'을 누르세요.")
+        if self.ctrl.storage.recovered_from:
+            messagebox.showwarning("저장 파일 복구", "jobs.db 파일이 손상되어 새로 만들었습니다.\n"
+                                   f"이전 파일은 data\\{self.ctrl.storage.recovered_from.name}로 옮겨 두었습니다.")
         self.after(150, self.poll)
+
+    def report_callback_exception(self, exc, val, tb) -> None:
+        """버튼·클릭 등 화면 동작에서 예상하지 못한 오류가 나면, 콘솔에만 찍히고 사라지지 않게
+        로그에 남기고 안내 창을 띄운다. (프로그램은 계속 쓸 수 있다)"""
+        val = val.with_traceback(tb)
+        try:
+            self.set_busy(False)
+        except Exception:
+            pass
+        messagebox.showerror("오류", _error_text("화면 동작", val, "처리하지 못한 오류가 났습니다: "))
 
     # ---- 공통 ----
     def status(self, text: str) -> None:
@@ -113,14 +133,18 @@ class App(tk.Tk):
         def work():
             try:
                 result = collect(settings, log=lambda m: self.q.put(("log", m)), stop=self.stop_event.is_set)
-                if has_home and not self.stop_event.is_set():
-                    self.q.put(("log", "근무지 위치와 직선거리 계산 중…"))
-                    err = self.ctrl.fill_straight(result.jobs)
-                    if err:
-                        self.q.put(("log", err))
-                self.q.put(("collected", result))
             except Exception as e:
                 self.q.put(("error", _error_text("수집", e, "수집 실패: ")))
+                return
+            if has_home and not self.stop_event.is_set():
+                self.q.put(("log", "근무지 위치와 직선거리 계산 중…"))
+                try:
+                    err = self.ctrl.fill_straight(result.jobs)
+                except Exception as e:    # 거리 계산이 실패해도 수집 결과는 보여준다
+                    err = _error_text("직선거리 계산", e, "직선거리 계산 실패: ").splitlines()[0]
+                if err:
+                    self.q.put(("log", err))
+            self.q.put(("collected", result))
         threading.Thread(target=work, daemon=True).start()
 
     def stop_collect(self) -> None:
@@ -155,8 +179,7 @@ class App(tk.Tk):
                     ok += r.rating_status == "ok"
                     self.q.put(("rating", (name, r, i, len(names))))
             except Exception as e:
-                path = log_exception("평점 조회", e)
-                self.q.put(("log", f"평점 조회 중단: {short(e)} (자세한 내용: data\\logs\\{path.name})"))
+                self.q.put(("log", " ".join(_error_text("평점 조회", e, "평점 조회 중단: ").split("\n\n"))))
             finally:
                 if driver:
                     driver.quit()
@@ -221,11 +244,17 @@ class App(tk.Tk):
             messagebox.showerror("오류", payload)
 
     def on_close(self) -> None:
-        self.latest.detail.save()
-        self.saved.detail.save()
+        """입력 중인 메모를 저장하고 닫는다. 저장에 실패해도 창은 반드시 닫힌다."""
         self.stop_event.set()
         self.rating_stop.set()
-        self.ctrl.storage.close()
+        for step in (self.latest.detail.save, self.saved.detail.save, self.ctrl.storage.close):
+            try:
+                step()
+            except Exception as e:
+                try:
+                    log_exception("창 닫기", e)
+                except OSError:
+                    pass
         self.destroy()
 
 

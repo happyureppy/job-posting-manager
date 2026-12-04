@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING
 
 import config
+from errlog import hint, log_exception, short
 from gui.controller import UiSettings, aliases_text, parse_aliases
 from gui.widgets import DetailPanel, JobTable
 from models import Job
@@ -152,9 +153,16 @@ class SavedTab(ListTab):
             return
         path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")],
                                             initialfile=f"저장공고_{date.today():%Y%m%d}.xlsx")
-        if path:
+        if not path:
+            return
+        try:
             self.app.ctrl.export(path)
-            self.app.status(f"Excel 저장: {path}")
+        except OSError as e:   # 같은 이름의 파일이 Excel에 열려 있거나, 쓸 수 없는 폴더
+            log_exception("Excel 내보내기", e)
+            messagebox.showerror("Excel", f"Excel 파일을 저장하지 못했습니다.\n{short(e)}\n\n"
+                                 f"{hint(e) or '다른 폴더나 파일 이름으로 다시 저장해 보세요.'}")
+            return
+        self.app.status(f"Excel 저장: {path}")
 
 
 class SettingsTab(ttk.Frame):

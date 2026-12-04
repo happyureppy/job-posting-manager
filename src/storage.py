@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -63,15 +63,31 @@ def _iso(d: Optional[date]) -> Optional[str]:
 
 class Storage:
     def __init__(self, path: Path | str = config.DB_PATH):
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(SCHEMA)
-        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(saved_jobs)")}
-        if "deadline_time" not in columns:  # 마감 시각 칸이 없던 DB도 열 수 있게
-            self.conn.execute("ALTER TABLE saved_jobs ADD COLUMN deadline_time TEXT")
-        self.conn.commit()
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.recovered_from: Optional[Path] = None   # 깨진 DB를 옮겨 둔 곳 (화면에 알림)
+        try:
+            self._open(path)
+        except sqlite3.DatabaseError:
+            # 파일이 깨졌으면 지우지 않고 옆으로 옮겨 둔 뒤 새 DB로 시작한다
+            backup = path.with_name(f"{path.stem}.broken-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+            path.replace(backup)
+            self.recovered_from = backup
+            self._open(path)
+
+    def _open(self, path: Path) -> None:
+        self.conn = sqlite3.connect(str(path), timeout=5)
+        try:
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+            self.conn.executescript(SCHEMA)
+            columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(saved_jobs)")}
+            if "deadline_time" not in columns:  # 마감 시각 칸이 없던 DB도 열 수 있게
+                self.conn.execute("ALTER TABLE saved_jobs ADD COLUMN deadline_time TEXT")
+            self.conn.commit()
+        except sqlite3.DatabaseError:
+            self.conn.close()
+            raise
 
     def close(self) -> None:
         self.conn.close()
@@ -79,7 +95,12 @@ class Storage:
     # ---------------- 설정 ----------------
     def get_setting(self, key: str, default=None):
         row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-        return json.loads(row["value"]) if row else default
+        if not row:
+            return default
+        try:
+            return json.loads(row["value"])
+        except (TypeError, ValueError):   # 값이 깨졌으면 기본값
+            return default
 
     def set_setting(self, key: str, value) -> None:
         self.conn.execute("INSERT INTO settings(key, value) VALUES(?, ?) "

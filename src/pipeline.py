@@ -248,7 +248,12 @@ def _search(settings: CollectSettings, browser: _Browser, today: date, log: Log,
     jobs = pick_fair(jobs, target, final_quotas(target, groups, counts), group=group_of)
     by_kw = {kw: sum(1 for j in jobs if group_of(j)[1] == kw) for kw in keywords}
     log("검색어별 결과: " + ", ".join(f"{kw} {n}건" for kw, n in by_kw.items()))
-    if len(jobs) < target:
+    failed = [st for key, st in statuses.items() if ":" in key and st in ("error", "timeout")]
+    if not raw and failed and len(failed) == len([k for k in statuses if ":" in k]):
+        # 검색이 모두 실패: 공고가 없는 것과 구분해서 알린다
+        log("모든 검색 페이지를 열지 못했습니다. 인터넷 연결과 Chrome을 확인하세요. "
+            "(자세한 내용: data\\logs\\error_날짜.log)")
+    elif len(jobs) < target:
         log(f"조건에 맞는 공고가 {len(jobs)}건이라 목표 {target}건보다 적습니다. (검색어를 늘리거나 조건을 넓혀 보세요)")
     log(f"수집 {len(raw)}건 → 중복 제거·필터 후 {len(jobs)}건")
     return jobs

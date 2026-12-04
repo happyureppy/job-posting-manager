@@ -22,6 +22,29 @@ def short(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {msg}"[:200]
 
 
+# 오류 문구 → 사용자가 할 일 (앞에서부터 처음 맞는 것)
+_HINTS = (
+    (("no module named 'selenium'", "no module named 'openpyxl'", "no module named 'requests'",
+      "no module named 'dateutil'"), "실행가이드 노트북 2단계로 라이브러리를 설치하세요."),
+    (("cannot find chrome", "chrome binary", "session not created", "sessionnotcreated", "unable to obtain driver",
+      "nosuchdriver"), "Chrome이 설치돼 있는지, 최신 버전인지 확인하세요."),
+    (("err_internet_disconnected", "err_name_not_resolved", "err_connection", "connectionerror",
+      "max retries exceeded", "name or service not known", "getaddrinfo failed"), "인터넷 연결을 확인하세요."),
+    (("permission denied", "permissionerror", "errno 13"),
+     "파일이 Excel 등 다른 프로그램에서 열려 있으면 닫고 다시 하세요."),
+    (("database is locked",), "프로그램이 두 개 실행 중이면 하나를 닫으세요."),
+)
+
+
+def hint(exc: BaseException) -> str:
+    """오류에 맞는 해결 안내 한 줄. 모르는 오류면 빈 값."""
+    text = f"{type(exc).__name__}: {exc}".lower()
+    for keys, message in _HINTS:
+        if any(k in text for k in keys):
+            return message
+    return ""
+
+
 def is_dead_session(exc: BaseException) -> bool:
     """Chrome 창이 닫혔거나 연결이 끊긴 오류인지."""
     text = str(exc).lower()
