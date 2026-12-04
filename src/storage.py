@@ -1,0 +1,183 @@
+"""SQLite(jobs.db) 저장: 설정, 저장 공고, 저장 공고의 기업 평점.
+
+저장 규칙
+1. 관심·지원 완료·메모 중 하나라도 있으면 저장하고, 모두 비거나 저장을 취소하면 지운다.
+2. 다시 수집한 공고는 수집 항목과 마지막 확인 시각만 갱신하고 사용자 기록은 그대로 둔다.
+3. 어느 저장 공고도 가리키지 않는 기업 정보는 함께 지운다.
+4. 대중교통 소요시간은 저장하지 않는다 (직선거리와 위치 수준만 저장).
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date
+from pathlib import Path
+from typing import Optional
+
+import config
+from models import Commute, Company, Job, now_iso
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS companies (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  blind_url TEXT, rating REAL, review_count INTEGER,
+  rating_status TEXT, rating_at TEXT
+);
+CREATE TABLE IF NOT EXISTS saved_jobs (
+  source TEXT NOT NULL, job_id TEXT NOT NULL, url TEXT NOT NULL,
+  title TEXT, company_id INTEGER REFERENCES companies(id),
+  location TEXT, career TEXT, education TEXT, category TEXT,
+  deadline TEXT, deadline_raw TEXT, deadline_time TEXT, address TEXT, field_name TEXT,
+  interested INTEGER DEFAULT 0, applied INTEGER DEFAULT 0, memo TEXT DEFAULT '',
+  geo_level TEXT, straight_km REAL,
+  collected_at TEXT, last_seen_at TEXT,
+  PRIMARY KEY (source, job_id)
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+_INSERT_JOB = """
+INSERT INTO saved_jobs(source, job_id, url, title, company_id, location, career, education, category,
+                       deadline, deadline_raw, deadline_time, address, field_name, interested, applied,
+                       memo, geo_level, straight_km, collected_at, last_seen_at)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(source, job_id) DO UPDATE SET
+  interested=excluded.interested, applied=excluded.applied, memo=excluded.memo"""
+
+_REFRESH_JOB = """
+UPDATE saved_jobs SET url=?, title=?, company_id=?, location=?, career=?, education=?, category=?,
+       deadline=?, deadline_raw=?, deadline_time=?, address=COALESCE(NULLIF(?, ''), address),
+       geo_level=COALESCE(?, geo_level), straight_km=COALESCE(?, straight_km), last_seen_at=?
+WHERE source=? AND job_id=?"""
+
+_LOAD_JOBS = """
+SELECT s.*, c.name AS company_name, c.blind_url, c.rating, c.review_count, c.rating_status, c.rating_at
+FROM saved_jobs s LEFT JOIN companies c ON c.id = s.company_id
+ORDER BY s.deadline IS NULL, s.deadline"""
+
+
+def _iso(d: Optional[date]) -> Optional[str]:
+    return d.isoformat() if d else None
+
+
+class Storage:
+    def __init__(self, path: Path | str = config.DB_PATH):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(path))
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.executescript(SCHEMA)
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(saved_jobs)")}
+        if "deadline_time" not in columns:  # 마감 시각 칸이 없던 DB도 열 수 있게
+            self.conn.execute("ALTER TABLE saved_jobs ADD COLUMN deadline_time TEXT")
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    # ---------------- 설정 ----------------
+    def get_setting(self, key: str, default=None):
+        row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def set_setting(self, key: str, value) -> None:
+        self.conn.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (key, json.dumps(value, ensure_ascii=False)))
+        self.conn.commit()
+
+    # ---------------- 기업 평점 ----------------
+    def _company_id(self, job: Job) -> Optional[int]:
+        if not job.company:
+            return None
+        self.conn.execute("INSERT OR IGNORE INTO companies(name) VALUES(?)", (job.company,))
+        if job.rating:
+            self._apply_rating(job.company, job.rating)
+        return self.conn.execute("SELECT id FROM companies WHERE name=?", (job.company,)).fetchone()["id"]
+
+    def _apply_rating(self, name: str, r: Company) -> None:
+        """조회에 성공하면 평점을 바꾸고, 실패하면 이전 평점과 성공 시각은 두고 상태만 바꾼다."""
+        if r.rating_status == "pending":
+            return
+        if r.rating_status == "ok":
+            self.conn.execute(
+                "UPDATE companies SET blind_url=?, rating=?, review_count=?, rating_status=?, rating_at=? WHERE name=?",
+                (r.blind_url, r.rating, r.review_count, r.rating_status, r.rating_at, name))
+        else:
+            self.conn.execute("UPDATE companies SET rating_status=?, blind_url=COALESCE(blind_url, ?) WHERE name=?",
+                              (r.rating_status, r.blind_url, name))
+
+    def update_company_rating(self, name: str, r: Company) -> bool:
+        """저장 공고가 가리키는 기업이면 평점을 갱신한다. 저장하지 않은 공고의 평점은 보관하지 않는다."""
+        if not self.conn.execute("SELECT 1 FROM companies WHERE name=?", (name,)).fetchone():
+            return False
+        self._apply_rating(name, r)
+        self.conn.commit()
+        return True
+
+    def company_rating(self, name: str) -> Optional[Company]:
+        row = self.conn.execute("SELECT * FROM companies WHERE name=?", (name,)).fetchone()
+        if not row or not row["rating_status"]:
+            return None
+        return Company(name=name, blind_url=row["blind_url"], rating=row["rating"], review_count=row["review_count"],
+                       rating_status=row["rating_status"], rating_at=row["rating_at"])
+
+    # ---------------- 저장 공고 ----------------
+    def save_user_record(self, job: Job) -> bool:
+        """관심·지원 완료·메모를 반영한다. 셋 다 비면 저장 취소와 같다. 저장됐는지를 돌려준다."""
+        if not job.has_user_record:
+            self.unsave(job.key)
+            job.saved = False
+            return False
+        commute = job.commute or Commute()
+        self.conn.execute(_INSERT_JOB, (
+            job.source, job.job_id, job.url, job.title, self._company_id(job), job.location, job.career,
+            job.education, job.category, _iso(job.deadline), job.deadline_raw, job.deadline_time, job.address,
+            job.field_name, int(job.interested), int(job.applied), job.memo,
+            job.geo.level if job.geo else None, commute.straight_km, job.collected_at or now_iso(), now_iso()))
+        self.conn.commit()
+        job.saved = True
+        return True
+
+    def refresh_collected(self, job: Job) -> None:
+        """다시 수집한 공고가 이미 저장돼 있으면 수집 항목만 갱신하고, 사용자 기록을 job에 되살린다."""
+        row = self.conn.execute("SELECT * FROM saved_jobs WHERE source=? AND job_id=?", job.key).fetchone()
+        if not row:
+            return
+        self.conn.execute(_REFRESH_JOB, (
+            job.url, job.title, self._company_id(job), job.location, job.career, job.education, job.category,
+            _iso(job.deadline), job.deadline_raw, job.deadline_time, job.address,
+            job.geo.level if job.geo else None, job.commute.straight_km if job.commute else None, now_iso(),
+            *job.key))
+        self.conn.commit()
+        job.interested, job.applied = bool(row["interested"]), bool(row["applied"])
+        job.memo, job.saved = row["memo"] or "", True
+
+    def unsave(self, key: tuple[str, str]) -> None:
+        self.conn.execute("DELETE FROM saved_jobs WHERE source=? AND job_id=?", key)
+        self.conn.execute("DELETE FROM companies WHERE id NOT IN "
+                          "(SELECT company_id FROM saved_jobs WHERE company_id IS NOT NULL)")
+        self.conn.commit()
+
+    def load_saved(self) -> list[Job]:
+        return [self._row_to_job(r) for r in self.conn.execute(_LOAD_JOBS).fetchall()]
+
+    @staticmethod
+    def _row_to_job(r: sqlite3.Row) -> Job:
+        job = Job(source=r["source"], job_id=r["job_id"], url=r["url"], title=r["title"] or "",
+                  company=r["company_name"] or "", location=r["location"] or "", career=r["career"] or "",
+                  education=r["education"] or "", category=r["category"] or "",
+                  deadline=date.fromisoformat(r["deadline"]) if r["deadline"] else None,
+                  deadline_raw=r["deadline_raw"] or "", deadline_time=r["deadline_time"] or "",
+                  address=r["address"] or "", field_name=r["field_name"] or "",
+                  collected_at=r["collected_at"] or "", interested=bool(r["interested"]),
+                  applied=bool(r["applied"]), memo=r["memo"] or "", saved=True)
+        if r["straight_km"] is not None:
+            job.commute = Commute(straight_km=r["straight_km"],
+                                  status="approx" if r["geo_level"] == "district" else "ok")
+        if r["rating_status"]:
+            job.rating = Company(name=job.company, blind_url=r["blind_url"], rating=r["rating"],
+                                 review_count=r["review_count"], rating_status=r["rating_status"],
+                                 rating_at=r["rating_at"])
+        return job

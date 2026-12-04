@@ -1,0 +1,5 @@
+# 실행할 때 생기는 파일은 올리지 않음 (data/api_key.txt는 키 칸이 빈 안내 파일만 올림)
+__pycache__/
+data/*
+!data/api_key.txt
+*.xlsx
