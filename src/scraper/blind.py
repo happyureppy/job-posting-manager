@@ -4,7 +4,7 @@
   ratingValue(문자열), ratingCount, itemReviewed.sameAs(홈페이지)를 읽는다. 리뷰 본문은 수집하지 않는다.
 - robots.txt가 검색(/kr/search/)을 막으므로 검색 없이 기업명으로 기업 페이지를 바로 연다.
 - 채용 사이트 회사명과 블라인드 기업명이 다를 수 있다(예: 신세계I&C ↔ 신세계아이앤씨).
-  이름이 안 맞으면 no_match로 두고, 사용자가 설정의 '블라인드 기업명 별칭'으로 이어준다.
+  이름이 안 맞으면 추측하지 않고 no_match('기업 확인 필요')로 둔다.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def parse_rating(ld_texts: list[str]) -> Optional[dict]:
     return None
 
 
-def read_rating(driver, company: str, alias: Optional[str] = None, timeout: float = 10,
+def read_rating(driver, company: str, timeout: float = 10,
                 interval: float = 1.0) -> Company:
     """기업 페이지에서 평점을 읽는다. 실패해도 예외 대신 상태를 담아 돌려준다.
     (Chrome 창이 닫힌 경우만 예외를 다시 던져 수집 흐름이 새 창으로 이어가게 한다)"""
@@ -55,7 +55,7 @@ def read_rating(driver, company: str, alias: Optional[str] = None, timeout: floa
     from scraper.common import LD_JS
     from scraper.driver import safe_get
 
-    url = company_url(alias or company)
+    url = company_url(company)
     result = Company(name=company, blind_url=url)
     try:
         safe_get(driver, url)

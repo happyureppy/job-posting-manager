@@ -160,7 +160,6 @@ class App(tk.Tk):
         if not names:
             self.status("조회할 회사가 없습니다.")
             return
-        aliases = dict(self.ctrl.settings.blind_aliases)
         self.rating_running = True
         self.rating_stop.clear()
         self.latest.write_log(f"블라인드 평점 조회 시작: {len(names)}개 회사")
@@ -175,7 +174,7 @@ class App(tk.Tk):
                 for i, name in enumerate(names, 1):
                     if self.rating_stop.is_set():
                         break
-                    r = blind.read_rating(driver, name, aliases.get(name), interval=config.BLIND_INTERVAL_SEC)
+                    r = blind.read_rating(driver, name, interval=config.BLIND_INTERVAL_SEC)
                     ok += r.rating_status == "ok"
                     self.q.put(("rating", (name, r, i, len(names))))
             except Exception as e:

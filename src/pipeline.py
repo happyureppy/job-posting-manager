@@ -34,7 +34,6 @@ class CollectSettings:
     target_count: int = config.TARGET_COUNT   # 조건에 맞는 공고가 이만큼 모이면 멈춘다
     max_pages: int = config.MAX_PAGES_PER_KEYWORD
     with_blind: bool = False
-    blind_aliases: dict = field(default_factory=dict)
 
     def validate(self) -> list[str]:
         errors = []
@@ -293,8 +292,7 @@ def _read_ratings(settings: CollectSettings, jobs: list[Job], browser: _Browser,
         if job.company and job.company not in cache:
             cache[job.company] = browser.run(
                 f"블라인드 {job.company}",
-                lambda d, job=job: blind.read_rating(d, job.company, settings.blind_aliases.get(job.company),
-                                                     interval=config.BLIND_INTERVAL_SEC),
+                lambda d, job=job: blind.read_rating(d, job.company, interval=config.BLIND_INTERVAL_SEC),
                 Company(job.company, rating_status="failed"))
             if len(cache) % 10 == 0:
                 log(f"블라인드 평점 {len(cache)}개 회사 조회 (확인 {checked()}곳)")

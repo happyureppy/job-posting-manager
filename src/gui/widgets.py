@@ -191,7 +191,7 @@ class DetailPanel(ttk.LabelFrame):
 
     def open_blind(self):
         if self.job:
-            webbrowser.open(self.app.ctrl.blind_url(self.job, self.app.ctrl.settings.blind_aliases))
+            webbrowser.open(self.app.ctrl.blind_url(self.job))
 
     def open_route(self):
         if not self.job:

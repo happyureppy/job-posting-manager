@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import config
 from errlog import hint, log_exception, short
-from gui.controller import UiSettings, aliases_text, parse_aliases
+from gui.controller import UiSettings
 from gui.widgets import DetailPanel, JobTable
 from models import Job
 
@@ -243,10 +243,6 @@ class SettingsTab(ttk.Frame):
         self._add("블라인드 평점", ttk.Checkbutton(
             self, variable=self.auto_rating, text="수집할 때 함께 수집 (같은 회사는 한 번만, 시간이 조금 더 걸림)"))
 
-        self.aliases = tk.Text(self, height=4, width=50)
-        self.aliases.insert("1.0", aliases_text(s.blind_aliases))
-        self._add("블라인드 기업명 별칭\n(잡코리아 이름 = 블라인드 이름)", self.aliases)
-
         ttk.Button(self, text="설정 저장", command=self.save).grid(row=self._row, column=1, sticky="w", pady=10)
         ttk.Label(self, text="수집 범위: 잡코리아·사람인 공개 채용검색 · 마감 6개월 이내 국내 공고",
                   foreground="#666").grid(row=self._row + 1, column=0, columnspan=2, sticky="w")
@@ -302,7 +298,6 @@ class SettingsTab(ttk.Frame):
                           regions=[r.strip() for r in self.regions.get().split(",") if r.strip()],
                           career=self.career.get(), target_count=count, auto_rating=self.auto_rating.get(),
                           auto_commute=self.auto_commute.get(),
-                          blind_aliases=parse_aliases(self.aliases.get("1.0", "end")),
                           home_address=self.home.get().strip(), max_commute_min=max_min)
 
     def save(self, notify: bool = True) -> bool:

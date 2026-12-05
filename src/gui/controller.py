@@ -29,37 +29,19 @@ class UiSettings:
     target_count: int = config.TARGET_COUNT
     auto_rating: bool = True         # 수집할 때 블라인드 평점도 함께 수집
     auto_commute: bool = True        # 수집할 때 근무지 위치·직선거리 계산 (끄면 카카오 API를 부르지 않음)
-    blind_aliases: dict = field(default_factory=dict)
     home_address: str = ""
     max_commute_min: int = 60
 
     def to_collect(self) -> CollectSettings:
         return CollectSettings(keywords=list(self.keywords), sources=list(self.sources),
                                regions=list(self.regions), career=self.career,
-                               target_count=self.target_count, with_blind=self.auto_rating,
-                               blind_aliases=dict(self.blind_aliases))
+                               target_count=self.target_count, with_blind=self.auto_rating)
 
     def validate(self) -> list[str]:
         errors = self.to_collect().validate()
         if self.max_commute_min < 0:
             errors.append("최대 통근 시간은 0 이상이어야 합니다.")
         return errors
-
-
-def parse_aliases(text: str) -> dict:
-    """'잡코리아 회사명 = 블라인드 기업명' 줄들을 dict로."""
-    out = {}
-    for line in text.splitlines():
-        if "=" in line:
-            a, b = (s.strip() for s in line.split("=", 1))
-            if a and b:
-                out[a] = b
-    return out
-
-
-def aliases_text(aliases: dict) -> str:
-    """parse_aliases의 반대: dict → 설정 칸에 보일 여러 줄."""
-    return "\n".join(f"{k} = {v}" for k, v in aliases.items())
 
 
 class Controller:
@@ -269,12 +251,12 @@ class Controller:
                 f"/to/{quote(job.company or '근무지')},{job.geo.lat},{job.geo.lng}")
 
     @staticmethod
-    def blind_url(job: Job, aliases: dict) -> str:
-        """조회한 블라인드 페이지, 없으면 별칭(또는 회사명)으로 만든 주소."""
+    def blind_url(job: Job) -> str:
+        """조회한 블라인드 페이지, 없으면 회사명으로 만든 주소."""
         from scraper.blind import company_url
         if job.rating and job.rating.blind_url:
             return job.rating.blind_url
-        return company_url(aliases.get(job.company, job.company))
+        return company_url(job.company)
 
     # ---------- 내보내기 ----------
     def export(self, path: Path | str, today: Optional[date] = None) -> Path:
