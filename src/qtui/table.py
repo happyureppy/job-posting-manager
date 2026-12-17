@@ -101,6 +101,8 @@ class JobTableModel(QAbstractTableModel):
             return f
         if role == Qt.ItemDataRole.TextAlignmentRole and col in (COL["mark"], COL["dday"]):
             return int(Qt.AlignmentFlag.AlignCenter)
+        if role == Qt.ItemDataRole.ToolTipRole and col in (COL["rating"], COL["commute"], COL["location"]):
+            return self.text(job, col) or None
         if role == Qt.ItemDataRole.ToolTipRole and col == COL["title"]:
             return f"{job.company}\n{job.title}\n{job.source_label} · {job.career or '경력 확인 필요'}\n(두 번 누르면 원문 열기)"
         return None
