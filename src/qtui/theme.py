@@ -112,6 +112,7 @@ QTabBar::tab {{
 QTabBar::tab:selected {{ background: #FFFFFF; color: {BLUE}; font-weight: 700; border-color: {LINE}; border-bottom-color: #FFFFFF; }}
 QTabBar::tab:hover {{ color: {BLUE}; }}
 
+QTabWidget QScrollArea, QTabWidget QScrollArea > QWidget > QWidget {{ background: #FFFFFF; }}
 /* 지역 선택 */
 QPushButton#regionChip {{ min-width: 46px; padding: 5px 4px; }}
 QPushButton#regionChip:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 700; }}
