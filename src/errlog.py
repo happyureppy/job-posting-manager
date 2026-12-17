@@ -25,7 +25,7 @@ def short(exc: BaseException) -> str:
 # 오류 문구 → 사용자가 할 일 (앞에서부터 처음 맞는 것)
 _HINTS = (
     (("no module named 'selenium'", "no module named 'openpyxl'", "no module named 'requests'",
-      "no module named 'dateutil'"), "실행가이드 노트북 2단계로 라이브러리를 설치하세요."),
+      "no module named 'dateutil'"), "python -m pip install -r src/requirements.txt 로 라이브러리를 설치하세요."),
     (("cannot find chrome", "chrome binary", "session not created", "sessionnotcreated", "unable to obtain driver",
       "nosuchdriver"), "Chrome이 설치돼 있는지, 최신 버전인지 확인하세요."),
     (("err_internet_disconnected", "err_name_not_resolved", "err_connection", "connectionerror",
@@ -39,6 +39,8 @@ _HINTS = (
 def hint(exc: BaseException) -> str:
     """오류에 맞는 해결 안내 한 줄. 모르는 오류면 빈 값."""
     text = f"{type(exc).__name__}: {exc}".lower()
+    if config.FROZEN and isinstance(exc, ImportError):   # exe 안에 빠진 부분이 있는 경우
+        return "프로그램 파일에 빠진 부분이 있습니다. 최신 JobManager.exe를 다시 받아 실행하세요."
     for keys, message in _HINTS:
         if any(k in text for k in keys):
             return message

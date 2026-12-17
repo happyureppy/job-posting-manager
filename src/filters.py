@@ -126,12 +126,57 @@ def is_domestic(job: Job) -> bool:
     return not location or location.startswith(DOMESTIC_PREFIXES)
 
 
-def matches_region(job: Job, regions: Iterable[str]) -> bool:
-    """지역 조건이 없거나 근무지가 비어 있으면 통과. '서울'은 '서울 강남구'와 맞는다."""
-    regions = [r.strip() for r in regions if r.strip()]
-    if not regions or not job.location:
+# 시·도 짧은 이름 → 근무지에 적힐 수 있는 이름들 (사이트마다 '충북'·'충청북도'처럼 다르게 적는다)
+REGION_NAMES = {
+    "서울": ("서울",), "부산": ("부산",), "대구": ("대구",), "인천": ("인천",), "광주": ("광주",),
+    "대전": ("대전",), "울산": ("울산",), "세종": ("세종",), "경기": ("경기",), "강원": ("강원",),
+    "충북": ("충북", "충청북도"), "충남": ("충남", "충청남도"), "전북": ("전북", "전라북도"),
+    "전남": ("전남", "전라남도"), "경북": ("경북", "경상북도"), "경남": ("경남", "경상남도"), "제주": ("제주",),
+}
+
+
+def _province_match(loc: str, r: str) -> bool:
+    names = REGION_NAMES.get(r, (r,))
+    if any(loc.startswith(n) for n in names):
         return True
-    return any(job.location.startswith(r) or r in job.location for r in regions)
+    return r != "광주" and any(n in loc for n in names)
+
+
+def _unit_stem(unit: str) -> str:
+    """'성남시' → '성남', '강남구' → '강남', '중구'는 그대로 (근무지에 '시'·'구'가 빠져 있어도 맞게)."""
+    return unit[:-1] if len(unit) > 2 and unit[-1] in "시군구" else unit
+
+
+def _unit_in(loc: str, unit: str) -> bool:
+    """근무지의 단어 중에 시·군·구가 있는지. '성남시'는 '성남시'·'성남'과 맞고, '서구'는 '달서구'와 맞지 않는다."""
+    stem = _unit_stem(unit)
+    for word in loc.split()[1:] or loc.split():
+        if word in (unit, stem) or (word.startswith(unit) and len(word) > len(unit)):  # '수원시영통구'처럼 붙여 쓴 경우
+            return True
+    return False
+
+
+def matches_region(job: Job, regions: Iterable[str]) -> bool:
+    """지역 조건이 없거나 근무지가 비어 있으면 통과.
+    - '서울'은 '서울 강남구'와, '충북'은 '충청북도 청주시'와 맞는다.
+    - '광주'(광주광역시)는 근무지가 '광주'로 시작할 때만 맞는다 ('경기 광주시'와 구분).
+    - '서울 강남구', '경기 성남시'처럼 시·군·구까지 적은 조건은 시·도와 시·군·구가 모두 맞아야 한다."""
+    regions = [r.strip() for r in regions if r.strip()]
+    loc = job.location.strip()
+    if not regions or not loc:
+        return True
+    for r in regions:
+        prov, _, unit = r.partition(" ")
+        if unit:
+            if _province_match(loc, prov) and _unit_in(loc, unit):
+                return True
+            continue
+        names = REGION_NAMES.get(r, (r,))
+        if any(loc.startswith(n) for n in names):
+            return True
+        if r != "광주" and any(n in loc for n in names):
+            return True
+    return False
 
 
 def matches_career(job: Job, career: str) -> bool:

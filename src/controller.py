@@ -1,6 +1,6 @@
 """화면 뒤의 동작 규칙: 설정, 수집 결과 반영, 저장, 통근, 평점, 내보내기.
 
-화면(gui/app.py, gui/tabs.py)은 Controller의 메서드만 부르고, tkinter 없이도 테스트할 수 있다.
+화면(qtui/)은 Controller의 메서드만 부르고, 화면 없이도 테스트할 수 있다.
 """
 from __future__ import annotations
 
