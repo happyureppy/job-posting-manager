@@ -603,6 +603,32 @@ class SettingsPage(QWidget):
         col.addWidget(g)
         col.addWidget(_label("수집 범위: 잡코리아·사람인 공개 채용검색 · 마감 6개월 이내 국내 공고", "hint"))
         col.addStretch(1)
+        self._baseline = self._snapshot()
+
+    # ---- 바뀐 값이 있는지 (다른 화면으로 갈 때 저장 여부를 묻는다) ----
+    def _snapshot(self):
+        return self.current(), self.api_key.text().strip().strip('"').strip("'")
+
+    def is_dirty(self) -> bool:
+        return self._snapshot() != self._baseline
+
+    def reset(self) -> None:
+        """저장하지 않은 입력을 버리고 저장된 설정으로 되돌린다."""
+        s = self.win.ctrl.settings
+        self.src_jobkorea.setChecked("jobkorea" in s.sources)
+        self.src_saramin.setChecked("saramin" in s.sources)
+        self.kw_list.clear()
+        self.kw_list.addItems(s.keywords)
+        self.kw_entry.clear()
+        self.region_field.set_regions(s.regions)
+        self.career.setCurrentText(s.career)
+        self.target_count.setValue(s.target_count)
+        self.api_key.setText(config.KAKAO_REST_API_KEY)
+        self.home.setText(s.home_address)
+        self.max_min.setValue(s.max_commute_min)
+        self.auto_commute.setChecked(s.auto_commute)
+        self.auto_rating.setChecked(s.auto_rating)
+        self._baseline = self._snapshot()
 
     # ---- 카카오 API 키 ----
     def _show_key_state(self):
@@ -687,6 +713,7 @@ class SettingsPage(QWidget):
         if errors:
             dialogs.warn(self, "설정", "\n".join(errors))
             return False
+        self._baseline = self._snapshot()
         self.win.status("설정을 저장했습니다.")
         if notify:
             dialogs.info(self, "설정", "저장되었습니다.")

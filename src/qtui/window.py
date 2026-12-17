@@ -13,9 +13,9 @@ import time
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 import config
 from errlog import hint, log_exception, short
@@ -23,6 +23,7 @@ from gui.controller import Controller
 from models import SITE_NAMES, Job
 from pipeline import collect
 from qtui import dialogs, theme
+from qtui.guide import GuideDialog
 from qtui.pages import LatestPage, SavedPage, SettingsPage
 
 
@@ -77,6 +78,11 @@ class MainWindow(QMainWindow):
         for name in self.NAV:
             QListWidgetItem(name, self.nav)
         sv.addWidget(self.nav, 1)
+        guide_btn = QPushButton("사용법")
+        guide_btn.setObjectName("navLink")
+        guide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        guide_btn.clicked.connect(lambda: self.show_guide(auto=False))
+        sv.addWidget(guide_btn)
         h.addWidget(side)
 
         self.stack = QStackedWidget()
@@ -99,15 +105,33 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(150)
-        QTimer.singleShot(400, self.first_run_intro)
+        QTimer.singleShot(400, lambda: self.show_guide(auto=True))
 
     # ---- 공통 ----
     def _go(self, row: int) -> None:
-        if row < 0:
+        if row < 0 or row == self.stack.currentIndex():
+            return
+        if self.stack.currentWidget() is self.settings and not self.confirm_settings():
+            self.nav.blockSignals(True)          # 취소: 설정 화면에 머문다
+            self.nav.setCurrentRow(self.stack.indexOf(self.settings))
+            self.nav.blockSignals(False)
             return
         for page in (self.latest, self.saved):   # 페이지를 떠나기 전에 메모 저장
             page.detail.save()
         self.stack.setCurrentIndex(row)
+
+    def confirm_settings(self) -> bool:
+        """설정에 저장하지 않은 변경이 있으면 저장할지 묻는다. 계속 진행해도 되면 True."""
+        if not self.settings.is_dirty():
+            return True
+        answer = dialogs.ask_save(self, "설정 저장", "저장하지 않은 설정 변경이 있습니다.\n저장할까요?")
+        if answer == "save":
+            return self.settings.save(notify=False)
+        if answer == "discard":
+            self.settings.reset()
+            self.status("설정 변경을 저장하지 않았습니다.")
+            return True
+        return False
 
     def go_settings(self) -> None:
         self.nav.setCurrentRow(2)
@@ -128,19 +152,20 @@ class MainWindow(QMainWindow):
         if busy and text:
             self.status(text)
 
-    def first_run_intro(self) -> None:
-        """처음 실행이고 카카오 키가 없으면 한 번만 안내하고, 원하면 설정으로 보낸다."""
+    def show_guide(self, auto: bool) -> None:
+        """사용법 팝업. auto면 '다시 표시하지 않음'을 고른 적이 없을 때만 띄운다."""
         storage = self.ctrl.storage
-        if config.KAKAO_REST_API_KEY or storage.get_setting("intro_shown", False):
+        hidden = bool(storage.get_setting("guide_hidden", False))
+        if auto and hidden:
             return
-        storage.set_setting("intro_shown", True)
-        if dialogs.ask(self, "처음 오셨네요",
-                       "공고 수집과 블라인드 평점은 바로 쓸 수 있습니다.\n\n"
-                       "통근 시간(직선거리·대중교통)을 보려면 카카오 REST API 키가 필요합니다. "
-                       "developers.kakao.com에서 무료로 발급받아 설정에 붙여 넣으세요.\n\n"
-                       "지금 설정으로 이동할까요?"):
+        dlg = GuideDialog(self, has_key=bool(config.KAKAO_REST_API_KEY), hidden=hidden)
+        dialogs.run(dlg)
+        if dlg.dont_show_again() != hidden:
+            storage.set_setting("guide_hidden", dlg.dont_show_again())
+        if dlg.go_settings:
             self.go_settings()
-            self.settings.api_key.setFocus()
+            if not config.KAKAO_REST_API_KEY:
+                self.settings.api_key.setFocus()
 
     def handle_exception(self, exc_type, exc, tb) -> None:
         """화면 동작 중 처리하지 못한 오류: 로그에 남기고 안내 창을 띄운다 (프로그램은 계속 쓸 수 있다)."""
@@ -297,7 +322,14 @@ class MainWindow(QMainWindow):
             dialogs.error(self, "오류", payload)
 
     def closeEvent(self, event):  # noqa: N802
-        """입력 중인 메모를 저장하고 닫는다. 저장에 실패해도 창은 반드시 닫힌다."""
+        """입력 중인 메모를 저장하고 닫는다. 저장에 실패해도 창은 반드시 닫힌다.
+        설정에 저장하지 않은 변경이 있으면 먼저 묻는다 ('취소'면 닫지 않는다)."""
+        try:
+            if not self.confirm_settings():
+                event.ignore()
+                return
+        except Exception as e:  # noqa: BLE001 - 묻다가 오류가 나도 닫기는 진행
+            log_exception("창 닫기(설정 확인)", e)
         self.stop_event.set()
         self.rating_stop.set()
         self.timer.stop()

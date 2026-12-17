@@ -121,6 +121,15 @@ QWidget#mapCard {{ background: #FFFFFF; border: 1px solid {LINE}; border-radius:
 QScrollArea#chipScroll, QScrollArea#chipScroll > QWidget > QWidget {{ background: #FFFFFF; border: none; }}
 QLabel#regionSummary {{ font-weight: 700; color: {BLUE}; font-size: 10.5pt; }}
 
+/* 사용법 */
+QLabel#stepNum {{ background: {BLUE}; color: #FFFFFF; border-radius: 14px; font-weight: 700; }}
+QLabel#stepHead {{ font-weight: 700; font-size: 10.5pt; }}
+QWidget#guideBody {{ background: #FFFFFF; }}
+QPushButton#navLink {{
+    background: transparent; border: none; color: {MUTED}; text-align: left; padding: 10px 20px; margin: 0 0 10px 0;
+}}
+QPushButton#navLink:hover {{ color: {BLUE}; }}
+
 /* 상세 패널 */
 QLabel#detailTitle {{ font-size: 12.5pt; font-weight: 700; }}
 QLabel#detailCompany {{ color: {BLUE}; font-weight: 700; }}

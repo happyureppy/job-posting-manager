@@ -34,12 +34,36 @@ from qtui.region_map import ORDER, normalize  # noqa: E402
 
 # ---- 안내 창 대신 기록 ----
 CALLS: list[tuple] = []
-ANSWERS = {"ask": True, "save_path": ""}
+GUIDES: list = []
+ANSWERS = {"ask": True, "save_path": "", "ask_save": "discard", "guide": "settings"}
+
+
+def fake_run(dlg) -> bool:
+    """사용법 팝업 대신: 기록하고, ANSWERS['guide']대로 버튼을 누른다."""
+    GUIDES.append(dlg)
+    dlg.show()
+    pump(0.3)
+    if len(GUIDES) == 1:
+        dlg.grab().save(str(OUT / "00_guide.png"))
+    action = ANSWERS["guide"]
+    if action == "settings":
+        dlg.settings_btn.click()
+    elif action == "hide":
+        dlg.hide_box.setChecked(True)
+        dlg.close_btn.click()
+    elif action == "unhide":
+        dlg.hide_box.setChecked(False)
+        dlg.close_btn.click()
+    else:
+        dlg.close_btn.click()
+    return True
 dialogs.info = lambda p, t, x: CALLS.append(("info", t, x))
 dialogs.warn = lambda p, t, x: CALLS.append(("warn", t, x))
 dialogs.error = lambda p, t, x: CALLS.append(("error", t, x))
 dialogs.ask = lambda p, t, x: (CALLS.append(("ask", t, x)), ANSWERS["ask"])[1]
 dialogs.save_path = lambda p, t, d, f: (CALLS.append(("save_path", t, d)), ANSWERS["save_path"])[1]
+dialogs.ask_save = lambda p, t, x: (CALLS.append(("ask_save", t, x)), ANSWERS["ask_save"])[1]
+dialogs.run = lambda dlg: fake_run(dlg)
 
 PASSED: list[str] = []
 
@@ -111,9 +135,23 @@ def main() -> int:
 
     check(app.palette().color(QPalette.ColorRole.Base) == QColor("#FFFFFF"), "다크 모드여도 밝은 팔레트")
 
-    print("[처음 실행]")
-    check(any(c[0] == "ask" and "처음" in c[1] for c in CALLS), "키가 없으면 처음 실행 안내를 한 번 띄운다")
-    check(win.stack.currentWidget() is win.settings, "안내에서 '예'를 누르면 설정으로 이동")
+    print("[처음 실행 사용법]")
+    from qtui.guide import GuideDialog
+    check(len(GUIDES) == 1 and isinstance(GUIDES[0], GuideDialog), "처음 실행하면 사용법 팝업")
+    check(GUIDES[0].hide_box.text() == "다시 표시하지 않음" and GUIDES[0].close_btn.text() == "닫기",
+          "팝업 아래에 '다시 표시하지 않음'과 '닫기'")
+    check(win.stack.currentWidget() is win.settings, "'설정으로 이동'을 누르면 설정 화면")
+    ANSWERS["guide"] = "hide"
+    win.show_guide(auto=False)
+    check(win.ctrl.storage.get_setting("guide_hidden", False) is True, "'다시 표시하지 않음' 체크 후 닫으면 기억")
+    n = len(GUIDES)
+    win.show_guide(auto=True)
+    check(len(GUIDES) == n, "다음 실행부터는 자동으로 뜨지 않음")
+    ANSWERS["guide"] = "unhide"
+    win.show_guide(auto=False)
+    check(len(GUIDES) == n + 1 and GUIDES[-1].hide_box.isChecked() is False
+          and win.ctrl.storage.get_setting("guide_hidden", True) is False, "왼쪽 메뉴 '사용법'으로 다시 보고, 체크를 풀 수 있다")
+    ANSWERS["guide"] = "close"
     win.nav.setCurrentRow(0)
 
     print("[수집 결과 표시]")
@@ -330,6 +368,50 @@ def main() -> int:
     check(normalize(["서울특별시", "판교", "충청북도", "경기도 성남시", "서울 강남구", "부산 해운대구"])
           == ["서울", "경기 성남시", "충북", "부산 해운대구"], "예전 설정의 긴 이름도 정리 (서울 전체가 있으면 구는 생략)")
     shot(win, "07_settings")
+
+    print("[설정 저장 확인]")
+    win.nav.setCurrentRow(2)
+    pump()
+    check(not st.is_dirty(), "저장 직후에는 바뀐 것 없음")
+    n = len(CALLS)
+    win.nav.setCurrentRow(0)
+    check(win.stack.currentWidget() is win.latest and not any(c[0] == "ask_save" for c in CALLS[n:]),
+          "바뀐 것이 없으면 묻지 않고 이동")
+    win.nav.setCurrentRow(2)
+    saved_count = win.ctrl.settings.target_count
+    st.target_count.setValue(saved_count + 10)
+    check(st.is_dirty(), "값을 바꾸면 '바뀜'")
+    ANSWERS["ask_save"] = "cancel"
+    win.nav.setCurrentRow(0)
+    pump()
+    check(CALLS[-1][0] == "ask_save" and win.stack.currentWidget() is win.settings and win.nav.currentRow() == 2,
+          "최신 공고로 가려 하면 저장 여부를 묻고, '취소'면 설정에 머문다")
+    ANSWERS["ask_save"] = "discard"
+    win.nav.setCurrentRow(0)
+    pump()
+    check(win.stack.currentWidget() is win.latest and st.target_count.value() == saved_count
+          and win.ctrl.settings.target_count == saved_count, "'저장 안 함'이면 이동하고 입력값은 되돌림")
+    win.nav.setCurrentRow(2)
+    st.target_count.setValue(saved_count + 20)
+    ANSWERS["ask_save"] = "save"
+    win.nav.setCurrentRow(1)
+    pump()
+    check(win.stack.currentWidget() is win.saved and win.ctrl.settings.target_count == saved_count + 20
+          and not st.is_dirty(), "'저장'이면 저장하고 이동")
+    win.nav.setCurrentRow(2)
+    st.kw_list.clear()
+    ANSWERS["ask_save"] = "save"
+    win.nav.setCurrentRow(0)
+    pump()
+    check(win.stack.currentWidget() is win.settings and CALLS[-1][0] == "warn", "저장하려는 값이 틀리면 안내하고 설정에 머문다")
+    ANSWERS["ask_save"] = "cancel"
+    win.close()
+    pump(0.1)
+    check(win.isVisible(), "창을 닫을 때도 묻고, '취소'면 닫지 않는다")
+    ANSWERS["ask_save"] = "discard"
+    win.nav.setCurrentRow(0)
+    pump()
+    check(win.stack.currentWidget() is win.latest and st.kw_list.count() == 1, "'저장 안 함'으로 검색어 되돌림")
 
     print("[수집 흐름 (작업 스레드 + 큐)]")
     win.nav.setCurrentRow(0)
