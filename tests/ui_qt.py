@@ -1,0 +1,251 @@
+"""Qt 화면 점검 (창 없이 실행: QT_QPA_PLATFORM=offscreen).
+
+예시 공고를 넣고 저장·메모·검색·정렬·Excel·설정·수집 흐름·오류 처리를 실제 화면 객체로 확인하고,
+페이지별 스크린샷을 남긴다.  실행: python tests/ui_qt.py [스크린샷 폴더]
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+DATA = Path(tempfile.mkdtemp(prefix="jm-ui-"))
+os.environ["JOB_MANAGER_DATA"] = str(DATA)
+os.environ.pop("KAKAO_REST_API_KEY", None)
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "ui-screens")
+OUT.mkdir(parents=True, exist_ok=True)
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+import config  # noqa: E402
+from models import Commute, Company, Geo, Job  # noqa: E402
+from pipeline import CollectResult  # noqa: E402
+from qtui import dialogs, window  # noqa: E402
+
+# ---- 안내 창 대신 기록 ----
+CALLS: list[tuple] = []
+ANSWERS = {"ask": True, "save_path": ""}
+dialogs.info = lambda p, t, x: CALLS.append(("info", t, x))
+dialogs.warn = lambda p, t, x: CALLS.append(("warn", t, x))
+dialogs.error = lambda p, t, x: CALLS.append(("error", t, x))
+dialogs.ask = lambda p, t, x: (CALLS.append(("ask", t, x)), ANSWERS["ask"])[1]
+dialogs.save_path = lambda p, t, d, f: (CALLS.append(("save_path", t, d)), ANSWERS["save_path"])[1]
+
+PASSED: list[str] = []
+
+
+def check(cond, name: str) -> None:
+    if not cond:
+        raise AssertionError(name)
+    PASSED.append(name)
+    print("  ok ", name)
+
+
+def pump(sec: float = 0.05) -> None:
+    end = time.monotonic() + sec
+    while time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def shot(win, name: str) -> None:
+    pump(0.2)
+    win.grab().save(str(OUT / f"{name}.png"))
+
+
+def sample_jobs() -> list[Job]:
+    today = date.today()
+    rows = [
+        ("jobkorea", "펌웨어 엔지니어 (신입/경력)", "세나테크놀로지", "경기 성남시", 2, "10:00", 3.6, 120, 6.4, 38, "임베디드"),
+        ("saramin", "임베디드 SW 개발자 채용", "에이치엘클레무브", "경기 성남시", 5, "", 3.9, 410, 9.8, 52, "임베디드"),
+        ("jobkorea", "자율주행 제어 소프트웨어 개발", "현대오토에버", "서울 강남구", 9, "23:59", 3.7, 1800, 14.2, 61, "임베디드·자율주행"),
+        ("saramin", "IoT 디바이스 펌웨어 개발 (C/C++)", "코맥스", "경기 성남시", 1, "18:00", None, None, 7.1, None, "펌웨어"),
+        ("jobkorea", "BSP/리눅스 커널 개발자", "텔레칩스", "경기 성남시", 13, "", 3.4, 95, None, None, "임베디드"),
+        ("saramin", "로봇 제어 SW 엔지니어", "레인보우로보틱스", "대전 유성구", 20, "", 3.2, 40, 140.0, None, "로봇"),
+        ("jobkorea", "MCU 펌웨어 개발 신입 공채", "엘아이지넥스원", "경기 용인시", -2, "", 3.8, 900, 31.0, 95, "펌웨어"),
+        ("saramin", "전장 SW 검증 엔지니어", "LG전자", "서울 강서구", None, "", 3.9, 9000, 11.2, 44, "임베디드"),
+    ]
+    jobs = []
+    for i, (src, title, comp, loc, dd, tm, rating, cnt, km, mins, kw) in enumerate(rows):
+        j = Job(source=src, job_id=f"{src[:2]}{1000 + i}", url=f"https://example.com/{i}", title=title, company=comp,
+                location=loc, career="신입·경력" if i % 2 else "신입", education="학사 이상",
+                deadline=(today + timedelta(days=dd)) if dd is not None else None, deadline_time=tm,
+                deadline_raw="" if dd is not None else "상시채용", address=f"{loc} 판교로 {100 + i}", field_name=kw,
+                keywords=kw.split("·"), collected_at=datetime.now().isoformat())
+        if i == 1:
+            j.also_on = {"jobkorea": "https://example.com/dup"}
+        j.rating = Company(name=comp, rating=rating, review_count=cnt, rating_status="ok") if rating else \
+            Company(name=comp, rating_status="no_match")
+        if km is not None:
+            j.geo = Geo(37.4 + i / 100, 127.1, "address" if i != 5 else "district")
+            j.commute = Commute(straight_km=km, transit_min=mins, status="ok" if mins else ("approx" if i == 5 else "pending"))
+        jobs.append(j)
+    return jobs
+
+
+def main() -> int:
+    app = window.make_app()
+    win = window.MainWindow()
+    win.resize(1440, 900)
+    win.show()
+    pump(0.6)
+
+    print("[처음 실행]")
+    check(any(c[0] == "ask" and "처음" in c[1] for c in CALLS), "키가 없으면 처음 실행 안내를 한 번 띄운다")
+    check(win.stack.currentWidget() is win.settings, "안내에서 '예'를 누르면 설정으로 이동")
+    shot(win, "03_settings")
+    win.nav.setCurrentRow(0)
+
+    print("[수집 결과 표시]")
+    win.ctrl.settings.home_address = "광운대역"
+    win.ctrl.home = Geo(37.62, 127.06, "place")
+    win.ctrl.accept_results(sample_jobs())
+    win.refresh()
+    page = win.latest
+    check(page.model.rowCount() == 8, "최신 공고 8건 표시")
+    check(page.model.jobs[-1].is_expired(datetime.now()) or page.model.jobs[-1].deadline is None,
+          "마감 지난·상시 공고는 뒤로")
+    check(win.nav.item(0).text().endswith("8"), "왼쪽 메뉴에 건수 표시")
+
+    print("[선택·상세·메모]")
+    page.table.selectRow(0)
+    pump()
+    job0 = page.model.jobs[0]
+    check(page.detail.job is job0, "행을 고르면 상세 패널에 표시")
+    check(page.detail.company.text() == job0.company, "상세에 회사명")
+    page.detail.memo.setPlainText("코딩테스트 준비")
+    page.detail.save()
+    check(job0.saved and job0.memo == "코딩테스트 준비", "메모를 쓰면 저장 공고가 된다")
+    check(len(win.ctrl.saved) == 1, "저장 공고 1건")
+    page.detail.interested.setChecked(True)
+    page.detail.save()
+    shot(win, "01_latest")
+
+    print("[체크 칸으로 저장]")
+    job1 = page.model.jobs[1]
+    page.model.setData(page.model.index(1, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    pump(0.1)
+    check(job1.saved, "체크 칸을 누르면 저장")
+    n = len(CALLS)
+    ANSWERS["ask"] = False
+    idx = [i for i, j in enumerate(page.model.jobs) if j.key == job0.key][0]
+    page.model.setData(page.model.index(idx, 0), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+    pump(0.1)
+    check(CALLS[n:] and CALLS[-1][0] == "ask" and job0.saved, "메모가 있는 공고는 저장 취소 전에 묻고, '아니요'면 유지")
+    ANSWERS["ask"] = True
+
+    print("[검색·정렬·필터]")
+    page.search.setText("펌웨어")
+    pump()
+    check(page.model.rowCount() == 3 and "3 / 8" in page.count.text(), "검색어로 걸러진다 (3 / 8건)")
+    shot(win, "02_latest_search")
+    page.search.clear()
+    page.sort.setCurrentText("평점 높은 순")
+    pump()
+    ratings = [j.rating.rating for j in page.model.jobs if j.rating and j.rating.rating is not None]
+    check(ratings == sorted(ratings, reverse=True), "평점 높은 순 정렬")
+    page.sort.setCurrentText("통근 짧은 순")
+    pump()
+    mins = [j.commute.transit_min for j in page.model.jobs if j.commute and j.commute.transit_min is not None]
+    check(mins == sorted(mins), "통근 짧은 순 정렬")
+    win.ctrl.settings.max_commute_min = 60
+    page.within.setChecked(True)
+    pump()
+    check(all(not (j.commute and j.commute.transit_min and j.commute.transit_min > 60) for j in page.model.jobs),
+          "최대 통근 시간 이내만")
+    page.within.setChecked(False)
+    page.sort.setCurrentText("마감 임박순")
+    page.table.clearSelection()
+    pump()
+    check(page.detail.job is None, "선택을 풀면 상세 패널이 비워진다")
+
+    print("[저장 공고·Excel]")
+    win.nav.setCurrentRow(1)
+    pump()
+    check(win.saved.model.rowCount() == 2, "저장 공고 2건")
+    win.saved.table.selectRow(0)
+    shot(win, "04_saved")
+    xlsx = DATA / "out.xlsx"
+    ANSWERS["save_path"] = str(xlsx)
+    win.saved.export()
+    check(xlsx.exists() and xlsx.stat().st_size > 0, "Excel 내보내기")
+    orig = win.ctrl.export
+    win.ctrl.export = lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied", p))
+    win.saved.export()
+    check(CALLS[-1][0] == "error" and "Excel" in CALLS[-1][2], "Excel 파일이 열려 있으면 안내")
+    win.ctrl.export = orig
+    ANSWERS["save_path"] = ""
+
+    print("[설정]")
+    win.nav.setCurrentRow(2)
+    st = win.settings
+    st.kw_entry.setText("임베디드")
+    st.add_kw()
+    st.kw_entry.setText("임베디드")
+    st.add_kw()
+    check(st.kw_list.count() == 1, "같은 검색어는 한 번만")
+    st.api_key.setText("짧은키")
+    check(not st.save(notify=False) and CALLS[-1][0] == "warn", "키 형식이 틀리면 저장하지 않고 안내")
+    st.api_key.setText("")
+    st.src_jobkorea.setChecked(False)
+    st.src_saramin.setChecked(False)
+    check(not st.save(notify=False) and CALLS[-1][0] == "warn", "사이트를 하나도 안 고르면 안내")
+    st.src_jobkorea.setChecked(True)
+    st.src_saramin.setChecked(True)
+    check(st.save(notify=False), "올바른 설정은 저장")
+    backup = DATA / "backup.db"
+    ANSWERS["save_path"] = str(backup)
+    st.backup_db()
+    check(backup.exists() and backup.stat().st_size > 0, "저장 공고 백업 (jobs.db 복사)")
+    ANSWERS["save_path"] = ""
+
+    print("[수집 흐름 (작업 스레드 + 큐)]")
+    win.nav.setCurrentRow(0)
+    fresh = sample_jobs()[:3]
+    window.collect = lambda s, log, stop: (log("가짜 수집 1페이지"),
+                                           CollectResult(fresh, 9, {"jobkorea:임베디드": "ok"}, {"search": 1.0}))[1]
+    win.ctrl.settings.auto_commute = False
+    win.start_collect()
+    check(win.busy and not win.latest.start_btn.isEnabled(), "수집 중에는 '수집 시작'이 꺼진다")
+    for _ in range(100):
+        pump(0.05)
+        if not win.busy:
+            break
+    check(not win.busy and win.latest.model.rowCount() == 3, "수집이 끝나면 결과 3건 표시")
+    check("가짜 수집 1페이지" in win.latest.log.toPlainText(), "작업 스레드의 로그가 화면에 표시")
+
+    window.collect = lambda s, log, stop: (_ for _ in ()).throw(ConnectionError("net::ERR_INTERNET_DISCONNECTED"))
+    win.start_collect()
+    for _ in range(100):
+        pump(0.05)
+        if not win.busy:
+            break
+    check(not win.busy and CALLS[-1][0] == "error" and "인터넷" in CALLS[-1][2], "수집 실패 시 원인 안내, 화면은 계속 사용 가능")
+
+    print("[예상 못 한 오류]")
+    try:
+        raise RuntimeError("버튼 처리 중 오류 흉내")
+    except RuntimeError as e:
+        win.handle_exception(type(e), e, e.__traceback__)
+    check(CALLS[-1][0] == "error" and "logs" in CALLS[-1][2], "오류를 로그에 남기고 안내")
+    shot(win, "05_latest_after_collect")
+
+    print("[창 닫기]")
+    win.latest.detail.save = lambda: (_ for _ in ()).throw(RuntimeError("저장 실패 흉내"))
+    win.close()
+    pump(0.1)
+    check(not win.isVisible(), "저장에 실패해도 창은 닫힌다")
+    app.quit()
+    print(f"\n화면 점검 {len(PASSED)}개 통과 · 스크린샷: {OUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

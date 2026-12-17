@@ -1,5 +1,6 @@
 # Windows용 exe를 GitHub에서 자동으로 만든다.
-# - dev 브랜치에 올리거나 Actions 탭에서 직접 실행하면: exe를 만들어 점검하고 Artifacts로 보관
+# - dev 브랜치에 올리거나 Actions 탭에서 직접 실행하면: 화면 점검 → exe 만들기 → exe 점검 → Artifacts로 보관
+#   화면 점검 스크린샷은 ui-screens 브랜치에 올린다 (매번 덮어씀)
 # - GitHub에서 Release를 발행하면: 같은 exe를 그 Release에 첨부
 name: Windows exe 빌드
 
@@ -28,10 +29,34 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r src/requirements.txt pyinstaller
 
+      - name: 화면 점검 (Qt)
+        shell: cmd
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUNBUFFERED: "1"
+        run: |
+          mkdir ui-screens
+          python tests\ui_qt.py ui-screens > ui-screens\result.txt 2>&1
+          set code=%ERRORLEVEL%
+          type ui-screens\result.txt
+          exit /b %code%
+
+      - name: 스크린샷을 ui-screens 브랜치에 올리기
+        if: always() && github.event_name != 'release'
+        shell: pwsh
+        run: |
+          if (!(Test-Path ui-screens)) { exit 0 }
+          Set-Location ui-screens
+          git init -q -b ui-screens
+          git add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "화면 점검 ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ui-screens
+
       - name: exe 만들기
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name JobManager --paths src --collect-data selenium
+          --exclude-module tkinter
           src/main.py
 
       - name: exe 점검 (selftest)

@@ -1,6 +1,7 @@
 """프로그램 실행: job_manager 폴더에서  python src/main.py  (또는 실행가이드.ipynb의 4단계)
 
 exe(PyInstaller)로 만들었을 때도 이 파일이 시작점이다.
+  --tk                 예전 tkinter 화면으로 실행 (PySide6가 없을 때도 자동으로 tkinter 화면)
   --version            버전을 출력하고 끝낸다
   --selftest [파일]    화면을 띄우지 않고 모듈·라이브러리·데이터 폴더를 점검한다 (빌드 확인용).
                        결과를 파일에 쓰고, 문제가 없으면 종료 코드 0
@@ -12,10 +13,15 @@ def selftest() -> list[str]:
     """필요한 것들이 exe 안에 다 들어 있는지 확인한다. 문제 목록을 돌려준다 (비면 정상)."""
     problems = []
     import importlib
-    for name in ("config", "models", "filters", "storage", "export", "commute", "kakao_api", "errlog",
-                 "pipeline", "scraper.driver", "scraper.common", "scraper.jobkorea", "scraper.saramin",
-                 "scraper.blind", "gui.controller", "gui.widgets", "gui.tabs", "gui.app",
-                 "selenium.webdriver", "openpyxl", "requests", "dateutil.relativedelta", "tkinter", "sqlite3"):
+    import config
+    names = ["config", "models", "filters", "storage", "export", "commute", "kakao_api", "errlog",
+             "pipeline", "scraper.driver", "scraper.common", "scraper.jobkorea", "scraper.saramin",
+             "scraper.blind", "gui.controller",
+             "PySide6.QtWidgets", "qtui.theme", "qtui.dialogs", "qtui.table", "qtui.pages", "qtui.window",
+             "selenium.webdriver", "openpyxl", "requests", "dateutil.relativedelta", "sqlite3"]
+    if not config.FROZEN:   # exe에는 Qt 화면만 넣는다 (tkinter 화면은 python 실행용)
+        names += ["tkinter", "gui.widgets", "gui.tabs", "gui.app"]
+    for name in names:
         try:
             importlib.import_module(name)
         except Exception as e:  # noqa: BLE001 - 점검 결과로 모은다
@@ -58,6 +64,14 @@ def main(argv: list[str]) -> int:
         else:
             print(report)
         return 1 if problems else 0
+    if "--tk" not in argv:
+        try:
+            from qtui.window import main as run_qt
+        except ImportError:      # PySide6가 설치되지 않았으면 tkinter 화면
+            run_qt = None
+        if run_qt:
+            run_qt()
+            return 0
     from gui.app import main as run_app
     run_app()
     return 0
