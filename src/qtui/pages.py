@@ -536,7 +536,7 @@ class SettingsPage(QWidget):
         g = QGroupBox("지역")
         gl = QVBoxLayout(g)
         self.region_picker = RegionPicker(s.regions)
-        self.region_picker.setMinimumHeight(400)
+        self.region_picker.setMinimumHeight(520)
         gl.addWidget(self.region_picker)
         col.addWidget(g)
 

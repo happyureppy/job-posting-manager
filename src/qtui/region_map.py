@@ -74,7 +74,7 @@ class KoreaMap(QWidget):
 
     # ---- 좌표 변환 (지도 좌표 ↔ 위젯 좌표) ----
     def transform(self) -> QTransform:
-        m = 10
+        m = 4
         w, h = self.width() - 2 * m, self.height() - 2 * m
         s = min(w / self.size_.width(), h / self.size_.height())
         dx = m + (w - self.size_.width() * s) / 2
@@ -165,7 +165,7 @@ class RegionPicker(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(18)
         self.map = KoreaMap()
-        h.addWidget(self.map, 3)
+        h.addWidget(self.map, 5)
         side = QVBoxLayout()
         side.setSpacing(8)
         self.summary = QLabel()
@@ -196,7 +196,7 @@ class RegionPicker(QWidget):
         hint.setWordWrap(True)
         side.addWidget(hint)
         side.addStretch(1)
-        h.addLayout(side, 2)
+        h.addLayout(side, 4)
         self.map.changed.connect(self._sync)
         self.set_regions(normalize(regions))
 
