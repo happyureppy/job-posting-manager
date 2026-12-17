@@ -244,7 +244,8 @@ class RegionDialog(QDialog):
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs, 1)
         self.maps: dict = {}
-        self.chips: dict = {}
+        self.chips: dict = {}        # 선택 키 → 버튼 (전국 탭의 시·도, 상세 탭의 구·시)
+        self.whole_chips: dict = {}  # 상세 탭의 '서울 전체'·'경기 전체' 버튼
         full = {r["name"]: r["full"] for r in data["regions"]}
         nat = ClickMap(data["regions"], data["width"], data["height"], text_pos=TEXT_POS, full_names=full, small=METRO)
         nat.clicked.connect(self.toggle_province)
@@ -300,7 +301,10 @@ class RegionDialog(QDialog):
             b.setToolTip(key)
             b.clicked.connect(lambda _=False, k=key: on_click(k))
             grid.addWidget(b, i // 4, i % 4)
-            self.chips[key] = b
+            if key in DETAIL and text.endswith("전체"):
+                self.whole_chips[key] = b
+            else:
+                self.chips[key] = b
         grid.setRowStretch(grid.rowCount(), 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -353,6 +357,8 @@ class RegionDialog(QDialog):
         for key, b in self.chips.items():
             prov = key.split(" ", 1)[0]
             b.setChecked(key in self.sel or (" " in key and prov in whole))
+        for p, b in self.whole_chips.items():
+            b.setChecked(p in whole)
         for p in DETAIL:   # 전국 탭의 서울·경기 버튼: 일부만 골랐으면 개수 표시
             n = sum(1 for s in self.sel if s.startswith(p + " "))
             self.chips[p].setText(f"{p} ({n})" if n else p)

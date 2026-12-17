@@ -249,7 +249,9 @@ def main() -> int:
     for u in ("강남구", "서초구"):
         QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point(u).toPoint())
     check(dlg.regions() == ["서울 강남구", "서울 서초구", "부산"], "서울 강남구·서초구 선택")
-    check(dlg.chips["서울 강남구"].isChecked() and dlg.chips["서울"].text() == "서울 (2)", "버튼 동기화, 전국 탭에 '서울 (2)'")
+    check(dlg.chips["서울 강남구"].isChecked() and dlg.chips["서울"].text() == "서울 (2)"
+          and dlg.whole_chips["서울"].text() == "서울 전체" and not dlg.whole_chips["서울"].isChecked(),
+          "버튼 동기화, 전국 탭에 '서울 (2)', 서울 탭 '서울 전체'는 꺼짐")
     shot(dlg, "08_region_seoul")
     dlg.tabs.setCurrentIndex(2)
     pump(0.3)
@@ -267,7 +269,9 @@ def main() -> int:
     pump(0.2)
     shot(dlg, "10_region_nation")
     dlg.chips["서울"].click()
-    check("서울" in dlg.regions() and not any(r.startswith("서울 ") for r in dlg.regions()), "일부 선택 중 '서울'을 누르면 서울 전체로")
+    check("서울" in dlg.regions() and not any(r.startswith("서울 ") for r in dlg.regions())
+          and dlg.whole_chips["서울"].isChecked() and dlg.chips["서울"].text() == "서울",
+          "일부 선택 중 '서울'을 누르면 서울 전체로 (서울 탭 '서울 전체'도 켜짐)")
     dlg.tabs.setCurrentIndex(1)
     QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point("마포구").toPoint())
     check("서울 마포구" in dlg.regions() and "서울" not in dlg.regions(), "서울 전체에서 구를 누르면 그 구만")
