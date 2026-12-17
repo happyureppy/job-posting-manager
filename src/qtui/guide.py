@@ -30,7 +30,7 @@ class GuideDialog(QDialog):
     def __init__(self, parent=None, has_key: bool = True, hidden: bool = False):
         super().__init__(parent)
         self.setWindowTitle("사용법")
-        self.resize(640, 640)
+        self.resize(660, 760)
         self.go_settings = False      # '설정으로 이동'을 눌렀는지
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 22, 24, 18)
