@@ -6,6 +6,7 @@ exe(PyInstaller)로 만들었을 때도 이 파일이 시작점이다.
   --selftest [파일]    화면을 띄우지 않고 모듈·라이브러리·데이터 폴더를 점검한다 (빌드 확인용).
                        결과를 파일에 쓰고, 문제가 없으면 종료 코드 0
 """
+import os
 import sys
 
 
@@ -19,6 +20,10 @@ def selftest() -> list[str]:
              "scraper.blind", "gui.controller",
              "PySide6.QtWidgets", "qtui.theme", "qtui.dialogs", "qtui.table", "qtui.pages", "qtui.window",
              "selenium.webdriver", "openpyxl", "requests", "dateutil.relativedelta", "sqlite3"]
+    # selenium은 webdriver.Chrome 등을 쓸 때 불러오므로(지연 import) 실제로 쓰는 모듈을 직접 확인한다
+    names += ["selenium.webdriver.chrome.webdriver", "selenium.webdriver.chrome.options",
+              "selenium.webdriver.chrome.service", "selenium.webdriver.common.by",
+              "selenium.webdriver.support.ui", "selenium.common.exceptions"]
     if not config.FROZEN:   # exe에는 Qt 화면만 넣는다 (tkinter 화면은 python 실행용)
         names += ["tkinter", "gui.widgets", "gui.tabs", "gui.app"]
     for name in names:
@@ -26,6 +31,23 @@ def selftest() -> list[str]:
             importlib.import_module(name)
         except Exception as e:  # noqa: BLE001 - 점검 결과로 모은다
             problems.append(f"import {name}: {e!r}")
+    try:  # 수집 코드가 쓰는 이름들이 실제로 불러와지는지
+        from selenium import webdriver
+        _ = (webdriver.Chrome, webdriver.ChromeOptions)
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"selenium webdriver.Chrome: {e!r}")
+    if os.getenv("JOB_MANAGER_SELFTEST_CHROME"):   # 빌드 서버: Chrome을 실제로 띄워 본다 (창 없이)
+        try:
+            from scraper.driver import make_driver
+            driver = make_driver(headless=True)
+            try:
+                driver.get("data:text/html,<title>selftest-ok</title>")
+                if driver.title != "selftest-ok":
+                    problems.append(f"Chrome 페이지 읽기 실패: {driver.title!r}")
+            finally:
+                driver.quit()
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"Chrome 실행 실패: {e!r}")
     try:  # Chrome 드라이버를 자동으로 받아 주는 selenium-manager가 함께 들어 있어야 한다
         from pathlib import Path
         import selenium

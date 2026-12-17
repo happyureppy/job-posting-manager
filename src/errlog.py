@@ -39,6 +39,8 @@ _HINTS = (
 def hint(exc: BaseException) -> str:
     """오류에 맞는 해결 안내 한 줄. 모르는 오류면 빈 값."""
     text = f"{type(exc).__name__}: {exc}".lower()
+    if config.FROZEN and isinstance(exc, ImportError):   # exe 안에 빠진 부분이 있는 경우
+        return "프로그램 파일에 빠진 부분이 있습니다. 최신 JobManager.exe를 다시 받아 실행하세요."
     for keys, message in _HINTS:
         if any(k in text for k in keys):
             return message
