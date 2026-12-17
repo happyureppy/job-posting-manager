@@ -1,15 +1,15 @@
 """수집 지역 고르기: 설정에는 요약 한 줄과 버튼만 두고, 누르면 지도 팝업이 열린다.
 
-팝업 탭
-- 전국: 17개 시·도
-- 서울 (구): 25개 구
-- 경기 (시·군): 31개 시·군 (수원시처럼 구가 있는 시는 시 하나로)
+1단계 팝업(RegionDialog): 전국 지도 + 17개 시·도 버튼
+  시·도를 누르면 → 2단계 팝업(DetailDialog): 그 시·도의 시·군·구 지도 + 버튼 + '○○ 전체'
+  2단계에서 '선택 완료'/'취소'를 누르면 1단계 팝업으로 돌아온다. (세종은 나눌 곳이 없어 바로 선택)
 
 저장 형식 (설정의 regions 목록): "부산"(시·도 전체), "서울 강남구", "경기 성남시"(시·군·구)
-- 시·도 전체를 고르면 그 안의 구·시 선택은 지운다. 구·시를 고르면 그 시·도 '전체' 선택은 풀린다.
+- 시·도 전체를 고르면 그 안의 시·군·구 선택은 지운다. 시·군·구를 고르면 그 시·도 '전체' 선택은 풀린다.
 - 아무것도 고르지 않으면 전국.
 
-지도: 통계청 SGIS 센서스용 행정구역경계(2018), 공공누리 제1유형 (tools/build_korea_map.py로 단순화)
+지도: 통계청 SGIS 센서스용 행정구역경계(2018), 공공누리 제1유형 (tools/build_korea_map.py로 단순화,
+      인천 미추홀구·대구 군위군은 현재 행정구역으로 반영)
 """
 from __future__ import annotations
 
@@ -20,14 +20,13 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
+                               QSizePolicy, QVBoxLayout, QWidget)
 
 from qtui import theme
 
 MAP_FILE = Path(__file__).with_name("korea_map.json")
 ORDER = ["서울", "경기", "인천", "강원", "대전", "세종", "충북", "충남", "광주", "전북", "전남",
          "대구", "울산", "부산", "경북", "경남", "제주"]
-DETAIL = ("서울", "경기")
 METRO = {"서울", "인천", "대전", "세종", "광주", "대구", "울산", "부산"}
 TEXT_POS = {"인천": (258, 204), "서울": (334, 176)}   # 전국 지도에서 글자만 옮겨 그리는 곳
 ALIASES = {"서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천", "광주광역시": "광주",
@@ -44,8 +43,12 @@ def map_data() -> dict:
 
 @lru_cache(maxsize=1)
 def units() -> dict:
-    """{'서울': ['강남구', ...], '경기': ['가평군', ...]} 가나다순."""
-    return {p: sorted(r["name"] for r in map_data()["detail"][p]["regions"]) for p in DETAIL}
+    """시·군·구 지도가 있는 시·도 → 시·군·구 이름(가나다순). 예: {'서울': ['강남구', ...], ...}"""
+    return {p: sorted(r["name"] for r in d["regions"]) for p, d in map_data()["detail"].items()}
+
+
+def has_detail(prov: str) -> bool:
+    return prov in units()
 
 
 def short_unit(name: str) -> str:
@@ -63,11 +66,11 @@ def normalize(regions: list[str]) -> list[str]:
         prov = ALIASES.get(parts[0], parts[0])
         if prov not in ORDER:
             continue
-        if len(parts) >= 2 and prov in DETAIL and parts[1] in units()[prov]:
+        if len(parts) >= 2 and has_detail(prov) and parts[1] in units()[prov]:
             out.add(f"{prov} {parts[1]}")
         elif len(parts) == 1:
             out.add(prov)
-    for p in DETAIL:   # 전체와 일부가 같이 있으면 전체만
+    for p in ORDER:   # 전체와 일부가 같이 있으면 전체만
         if p in out:
             out = {s for s in out if not s.startswith(p + " ")}
     return ordered(out)
@@ -79,7 +82,7 @@ def ordered(sel) -> list[str]:
     for p in ORDER:
         if p in sel:
             result.append(p)
-        if p in DETAIL:
+        if has_detail(p):
             result += [f"{p} {u}" for u in units()[p] if f"{p} {u}" in sel]
     return result
 
@@ -130,11 +133,14 @@ class ClickMap(QWidget):
             self.label[r["name"]] = QPointF(x, y)
             self.hit[r["name"]] = QPointF(*r["label"])
             self.text[r["name"]] = label_fn(r["name"])
-        self.context = QPainterPath()
-        for poly in context or []:
-            for ring in poly:
-                self.context.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring]))
-                self.context.closeSubpath()
+        self.context = QPainterPath()          # 회색 배경 (예: 경기 지도 안의 서울)
+        self.context_labels: list = []
+        for c in context or []:
+            for poly in c["polygons"]:
+                for ring in poly:
+                    self.context.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring]))
+                    self.context.closeSubpath()
+            self.context_labels.append((c["name"], QPointF(*c["label"])))
         self.selected: set = set()
         self.partial: set = set()
         self.hover = ""
@@ -209,6 +215,12 @@ class ClickMap(QWidget):
             p.drawPath(t.map(path))
         f = QFont(self.font())
         f.setBold(True)
+        f.setPointSizeF(8.0)
+        p.setFont(f)
+        p.setPen(QColor("#8A9099"))
+        for name, pt in self.context_labels:
+            c = t.map(pt)
+            p.drawText(QRectF(c.x() - 30, c.y() - 9, 60, 18), Qt.AlignmentFlag.AlignCenter, name)
         for name, pt in self.label.items():
             f.setPointSizeF(7.4 if name in self.small else 8.6)
             p.setFont(f)
@@ -219,15 +231,27 @@ class ClickMap(QWidget):
         p.end()
 
 
-class RegionDialog(QDialog):
-    """지역 선택 팝업."""
+def _chip(text: str, tip: str, on_click) -> QPushButton:
+    b = QPushButton(text)
+    b.setObjectName("regionChip")
+    b.setCheckable(True)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setToolTip(tip)
+    b.clicked.connect(on_click)
+    return b
 
-    def __init__(self, regions: list[str], parent=None):
+
+def _repolish(w: QWidget) -> None:
+    w.style().unpolish(w)
+    w.style().polish(w)
+
+
+class _MapDialog(QDialog):
+    """두 팝업의 공통 틀: 위 요약줄, 가운데 지도 | 설명·버튼, 아래 완료·취소."""
+
+    def __init__(self, parent, title: str, hint: str, clear_text: str):
         super().__init__(parent)
-        self.setWindowTitle("수집 지역 선택")
-        self.resize(1060, 760)
-        self.sel: set = set(normalize(regions))
-        data = map_data()
+        self.setWindowTitle(title)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
         lay.setSpacing(10)
@@ -236,52 +260,14 @@ class RegionDialog(QDialog):
         self.summary.setObjectName("regionSummary")
         self.summary.setWordWrap(True)
         top.addWidget(self.summary, 1)
-        clear = QPushButton("전국 (모두 해제)")
+        clear = QPushButton(clear_text)
         clear.clicked.connect(self.clear)
         top.addWidget(clear, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(top)
-
-        self.tabs = QTabWidget()
-        lay.addWidget(self.tabs, 1)
-        self.maps: dict = {}
-        self.chips: dict = {}        # 선택 키 → 버튼 (전국 탭의 시·도, 상세 탭의 구·시)
-        self.whole_chips: dict = {}  # 상세 탭의 '서울 전체'·'경기 전체' 버튼
-        full = {r["name"]: r["full"] for r in data["regions"]}
-        nat = ClickMap(data["regions"], data["width"], data["height"], text_pos=TEXT_POS, full_names=full, small=METRO)
-        nat.clicked.connect(self.toggle_province)
-        self.maps[""] = nat
-        self.tabs.addTab(self._page(nat, [(p, p) for p in ORDER], self.toggle_province,
-                                    "시·도를 누르면 그 지역 전체를 고릅니다.\n서울·경기는 위 탭에서 구·시 단위로 고를 수 있습니다."),
-                         "전국 (시·도)")
-        for prov, word in (("서울", "구"), ("경기", "시·군")):
-            d = data["detail"][prov]
-            m = ClickMap(d["regions"], d["width"], d["height"], context=d.get("context"), label_fn=short_unit,
-                         full_names={r["name"]: f"{prov} {r['name']}" for r in d["regions"]},
-                         small={u for u in units()[prov] if len(u) >= 4})
-            m.clicked.connect(lambda name, p=prov: self.toggle_unit(p, name))
-            self.maps[prov] = m
-            chips = [(prov, f"{prov} 전체")] + [(f"{prov} {u}", short_unit(u)) for u in units()[prov]]
-            hint = (f"{word}를 누르면 그 {word}만 고릅니다. '{prov} 전체'는 {prov} 어디든 찾습니다."
-                    + ("\n회색은 서울입니다 (서울 탭에서 고르세요)." if prov == "경기" else ""))
-            self.tabs.addTab(self._page(m, chips, self.toggle_key, hint), f"{prov} ({word})")
-
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.ok = bb.button(QDialogButtonBox.StandardButton.Ok)
-        self.ok.setText("선택 완료")
-        self.ok.setObjectName("primary")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-        self.refresh()
-
-    def _page(self, m: ClickMap, chips: list, on_click, hint: str) -> QWidget:
-        """지도(왼쪽) + 설명·버튼 목록(오른쪽). chips: [(선택 키, 버튼 글자)]"""
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(8, 10, 8, 8)
-        h.setSpacing(16)
-        h.addWidget(m, 3)
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.map_box = QVBoxLayout()
+        body.addLayout(self.map_box, 3)
         side = QVBoxLayout()
         side.setSpacing(8)
         tip = QLabel(hint)
@@ -289,56 +275,131 @@ class RegionDialog(QDialog):
         tip.setWordWrap(True)
         side.addWidget(tip)
         holder = QWidget()
-        grid = QGridLayout(holder)
-        grid.setContentsMargins(0, 0, 6, 0)
-        grid.setHorizontalSpacing(6)
-        grid.setVerticalSpacing(6)
-        for i, (key, text) in enumerate(chips):
-            b = QPushButton(text)
-            b.setObjectName("regionChip")
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(key)
-            b.clicked.connect(lambda _=False, k=key: on_click(k))
-            grid.addWidget(b, i // 4, i % 4)
-            if key in DETAIL and text.endswith("전체"):
-                self.whole_chips[key] = b
-            else:
-                self.chips[key] = b
-        grid.setRowStretch(grid.rowCount(), 1)
+        self.grid = QGridLayout(holder)
+        self.grid.setContentsMargins(0, 0, 6, 0)
+        self.grid.setHorizontalSpacing(6)
+        self.grid.setVerticalSpacing(6)
         scroll = QScrollArea()
+        scroll.setObjectName("chipScroll")
         scroll.setWidgetResizable(True)
         scroll.setWidget(holder)
         side.addWidget(scroll, 1)
-        h.addLayout(side, 2)
-        return w
+        body.addLayout(side, 2)
+        card = QWidget()
+        card.setObjectName("mapCard")
+        card.setLayout(body)
+        body.setContentsMargins(12, 12, 12, 12)
+        lay.addWidget(card, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok.setText("선택 완료")
+        self.ok.setObjectName("primary")
+        self.cancel = bb.button(QDialogButtonBox.StandardButton.Cancel)
+        self.cancel.setText("취소")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
 
-    # ---- 선택 규칙 ----
-    def toggle_key(self, key: str) -> None:
-        prov, _, unit = key.partition(" ")
-        if unit:
-            self.toggle_unit(prov, unit)
-        else:
-            self.toggle_province(prov)
+    def add_chips(self, buttons: list[QPushButton]) -> None:
+        for i, b in enumerate(buttons):
+            self.grid.addWidget(b, i // 4, i % 4)
+        self.grid.setRowStretch(self.grid.rowCount(), 1)
 
-    def toggle_province(self, prov: str) -> None:
-        if prov in self.sel:
-            self.sel.discard(prov)
-        else:   # 구·시를 일부만 골라 둔 상태에서 누르면 '전체'로
-            self.sel = {s for s in self.sel if not s.startswith(prov + " ")}
-            self.sel.add(prov)
+    def clear(self) -> None:  # 하위 클래스에서
+        raise NotImplementedError
+
+
+class DetailDialog(_MapDialog):
+    """2단계: 한 시·도의 시·군·구 고르기."""
+
+    def __init__(self, prov: str, selection, parent=None):
+        word = "구" if prov in METRO and prov != "세종" else "시·군·구"
+        full = next(r["full"] for r in map_data()["regions"] if r["name"] == prov)
+        super().__init__(parent, f"{full} 세부 지역",
+                         f"{word}를 누르면 그 곳만 고르고, 다시 누르면 해제합니다.\n"
+                         f"'{prov} 전체'는 {prov} 어디든 찾습니다. 회색은 다른 시·도입니다.",
+                         f"{prov} 선택 해제")
+        self.resize(1000, 740)
+        self.prov = prov
+        self.sel = {s for s in selection if s == prov or s.startswith(prov + " ")}
+        d = map_data()["detail"][prov]
+        self.map = ClickMap(d["regions"], d["width"], d["height"], context=d.get("context"), label_fn=short_unit,
+                            full_names={r["name"]: f"{prov} {r['name']}" for r in d["regions"]},
+                            small={u for u in units()[prov] if len(u) >= 4})
+        self.map.clicked.connect(self.toggle_unit)
+        self.map_box.addWidget(self.map)
+        self.whole = _chip(f"{prov} 전체", f"{full} 전체", lambda: self.toggle_whole())
+        self.chips = {u: _chip(short_unit(u), f"{prov} {u}", lambda _=False, n=u: self.toggle_unit(n))
+                      for u in units()[prov]}
+        self.add_chips([self.whole, *self.chips.values()])
         self.refresh()
 
-    def toggle_unit(self, prov: str, unit: str) -> None:
-        key = f"{prov} {unit}"
-        if prov in self.sel:          # '전체'였으면 이 구·시만 고른 상태로 바꾼다
-            self.sel.discard(prov)
-            self.sel.add(key)
+    def toggle_whole(self) -> None:
+        self.sel = set() if self.prov in self.sel else {self.prov}
+        self.refresh()
+
+    def toggle_unit(self, unit: str) -> None:
+        key = f"{self.prov} {unit}"
+        if self.prov in self.sel:     # '전체'였으면 이 곳만 고른 상태로 바꾼다
+            self.sel = {key}
         elif key in self.sel:
             self.sel.discard(key)
         else:
             self.sel.add(key)
         self.refresh()
+
+    def clear(self) -> None:
+        self.sel = set()
+        self.refresh()
+
+    def result(self) -> set:
+        return set(self.sel)
+
+    def refresh(self) -> None:
+        whole = self.prov in self.sel
+        chosen = set(units()[self.prov]) if whole else {s.split(" ", 1)[1] for s in self.sel}
+        self.map.set_state(chosen)
+        self.whole.setChecked(whole)
+        for u, b in self.chips.items():
+            b.setChecked(u in chosen)
+        self.summary.setText("선택: " + (summary_text(ordered(self.sel)) if self.sel else "없음"))
+
+
+class RegionDialog(_MapDialog):
+    """1단계: 전국 지도에서 시·도 고르기. 시·도를 누르면 시·군·구 팝업이 열린다."""
+
+    def __init__(self, regions: list[str], parent=None):
+        super().__init__(parent, "수집 지역 선택",
+                         "시·도를 누르면 그 지역의 시·군·구를 고르는 창이 열립니다.\n"
+                         "여러 곳을 고를 수 있고, 아무것도 고르지 않으면 전국에서 찾습니다.\n"
+                         "(세종은 나눌 곳이 없어 바로 선택됩니다)",
+                         "전국 (모두 해제)")
+        self.resize(1000, 740)
+        self.sel: set = set(normalize(regions))
+        # 2단계 팝업 실행 방법 (테스트에서는 바꿔 끼운다)
+        self.run_detail = lambda dlg: dlg.exec() == QDialog.DialogCode.Accepted
+        data = map_data()
+        full = {r["name"]: r["full"] for r in data["regions"]}
+        self.map = ClickMap(data["regions"], data["width"], data["height"], text_pos=TEXT_POS, full_names=full,
+                            small=METRO)
+        self.map.clicked.connect(self.open_province)
+        self.map_box.addWidget(self.map)
+        self.chips = {p: _chip(p, full[p], lambda _=False, n=p: self.open_province(n)) for p in ORDER}
+        self.add_chips(list(self.chips.values()))
+        self.foot = QLabel(f"지도: {data.get('source', '')}")
+        self.foot.setObjectName("hint")
+        self.map_box.addWidget(self.foot)
+        self.refresh()
+
+    def open_province(self, prov: str) -> None:
+        if not has_detail(prov):          # 세종: 바로 선택/해제
+            self.sel ^= {prov}
+            self.refresh()
+            return
+        dlg = DetailDialog(prov, self.sel, self)
+        if self.run_detail(dlg):
+            self.sel = {s for s in self.sel if not (s == prov or s.startswith(prov + " "))} | dlg.result()
+        self.refresh()                    # 취소해도 칩의 눌림 상태를 원래대로
 
     def clear(self) -> None:
         self.sel.clear()
@@ -349,19 +410,14 @@ class RegionDialog(QDialog):
 
     def refresh(self) -> None:
         whole = {p for p in ORDER if p in self.sel}
-        partial = {p for p in DETAIL if any(s.startswith(p + " ") for s in self.sel)}
-        self.maps[""].set_state(whole, partial)
-        for p in DETAIL:
-            chosen = set(units()[p]) if p in whole else {s.split(" ", 1)[1] for s in self.sel if s.startswith(p + " ")}
-            self.maps[p].set_state(chosen)
-        for key, b in self.chips.items():
-            prov = key.split(" ", 1)[0]
-            b.setChecked(key in self.sel or (" " in key and prov in whole))
-        for p, b in self.whole_chips.items():
-            b.setChecked(p in whole)
-        for p in DETAIL:   # 전국 탭의 서울·경기 버튼: 일부만 골랐으면 개수 표시
+        partial = {p for p in ORDER if any(s.startswith(p + " ") for s in self.sel)}
+        self.map.set_state(whole, partial)
+        for p, b in self.chips.items():
             n = sum(1 for s in self.sel if s.startswith(p + " "))
-            self.chips[p].setText(f"{p} ({n})" if n else p)
+            b.setChecked(p in whole)
+            b.setText(f"{p} ({n})" if n else p)
+            b.setProperty("partial", bool(n))
+            _repolish(b)
         self.summary.setText("선택: " + summary_text(self.regions()))
 
 

@@ -230,62 +230,102 @@ def main() -> int:
     st.career.hidePopup()
 
     print("[지역 선택 팝업]")
-    from qtui.region_map import RegionDialog, units
+    from qtui.region_map import DetailDialog, RegionDialog, units
     field = st.region_field
-    check(field.label.text() == "전국" and st.region_field.button.text().startswith("지도"), "설정에는 요약 한 줄과 버튼만")
+    check(field.label.text() == "전국" and field.button.text().startswith("지도"), "설정에는 요약 한 줄과 버튼만")
     dlg = RegionDialog(field.regions(), win)
     dlg.show()
     pump(0.4)
-    nat = dlg.maps[""]
+    nat = dlg.map
     check(all(nat.region_at(nat.widget_point(n)) == n for n in ORDER), "전국 지도: 17개 시·도 모두 눌러 고를 수 있다")
-    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, nat.widget_point("부산").toPoint())
-    check(dlg.regions() == ["부산"], "전국 지도에서 부산 선택")
-    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(2, 2))
-    check(dlg.regions() == ["부산"], "바다(빈 곳)를 누르면 그대로")
-    dlg.tabs.setCurrentIndex(1)
-    pump(0.3)
-    sm = dlg.maps["서울"]
-    check(all(sm.region_at(sm.widget_point(u)) == u for u in units()["서울"]), "서울 지도: 25개 구 모두 눌러 고를 수 있다")
-    for u in ("강남구", "서초구"):
-        QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point(u).toPoint())
-    check(dlg.regions() == ["서울 강남구", "서울 서초구", "부산"], "서울 강남구·서초구 선택")
-    check(dlg.chips["서울 강남구"].isChecked() and dlg.chips["서울"].text() == "서울 (2)"
-          and dlg.whole_chips["서울"].text() == "서울 전체" and not dlg.whole_chips["서울"].isChecked(),
-          "버튼 동기화, 전국 탭에 '서울 (2)', 서울 탭 '서울 전체'는 꺼짐")
-    shot(dlg, "08_region_seoul")
-    dlg.tabs.setCurrentIndex(2)
-    pump(0.3)
-    gm = dlg.maps["경기"]
-    check(len(units()["경기"]) == 31 and all(gm.region_at(gm.widget_point(u)) == u for u in units()["경기"]),
-          "경기 지도: 31개 시·군 모두 눌러 고를 수 있다 (구가 있는 시는 하나로)")
-    gm_seoul = gm.widget_point("과천시")
-    check(gm.region_at(gm_seoul) == "과천시", "과천처럼 작은 시도 고를 수 있다")
-    dlg.chips["경기 성남시"].click()
-    QTest.mouseClick(gm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, gm.widget_point("수원시").toPoint())
-    check(dlg.regions() == ["서울 강남구", "서울 서초구", "경기 성남시", "경기 수원시", "부산"], "경기 성남시(버튼)·수원시(지도) 선택")
-    QTest.mouseMove(gm, gm.widget_point("용인시").toPoint())
-    shot(dlg, "09_region_gyeonggi")
-    dlg.tabs.setCurrentIndex(0)
+    check(len(units()) == 16 and "세종" not in units(), "세종을 뺀 16개 시·도에 시·군·구 지도")
+
+    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, nat.widget_point("세종").toPoint())
+    check(dlg.regions() == ["세종"], "세종은 누르면 바로 선택")
+
+    def seoul(d):
+        check(isinstance(d, DetailDialog) and d.prov == "서울", "서울을 누르면 서울 시·군·구 팝업이 열린다")
+        d.show()
+        pump(0.4)
+        check(all(d.map.region_at(d.map.widget_point(u)) == u for u in units()["서울"]), "서울 25개 구 모두 눌러 고를 수 있다")
+        for u in ("강남구", "서초구"):
+            QTest.mouseClick(d.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, d.map.widget_point(u).toPoint())
+        check(d.chips["강남구"].isChecked() and not d.whole.isChecked(), "지도에서 강남·서초 선택, 버튼도 켜짐")
+        shot(d, "08_detail_seoul")
+        return True
+    dlg.run_detail = seoul
+    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, nat.widget_point("서울").toPoint())
+    check(dlg.regions() == ["서울 강남구", "서울 서초구", "세종"], "'선택 완료'하면 1단계 팝업에 반영")
+
+    def gyeonggi(d):
+        d.show()
+        pump(0.4)
+        check(d.map.context_labels and d.map.context_labels[0][0] == "서울", "경기 지도에 서울은 회색으로")
+        d.chips["성남시"].click()
+        QTest.mouseClick(d.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, d.map.widget_point("수원시").toPoint())
+        QTest.mouseMove(d.map, d.map.widget_point("용인시").toPoint())
+        shot(d, "09_detail_gyeonggi")
+        return True
+    dlg.run_detail = gyeonggi
+    dlg.chips["경기"].click()
+    check(dlg.regions() == ["서울 강남구", "서울 서초구", "경기 성남시", "경기 수원시", "세종"], "경기 버튼 → 성남(버튼)·수원(지도)")
+    check(dlg.chips["경기"].text() == "경기 (2)" and dlg.chips["경기"].property("partial") and not dlg.chips["경기"].isChecked(),
+          "1단계 버튼에 일부 선택 수 '경기 (2)'")
+
+    def busan_cancel(d):
+        d.toggle_unit("해운대구")
+        return False
+    dlg.run_detail = busan_cancel
+    dlg.chips["부산"].click()
+    check(not any(r.startswith("부산") for r in dlg.regions()) and not dlg.chips["부산"].isChecked(), "2단계에서 '취소'하면 그대로")
     pump(0.2)
     shot(dlg, "10_region_nation")
+
+    def seoul_whole(d):
+        d.whole.click()
+        check(d.whole.isChecked() and all(b.isChecked() for b in d.chips.values()), "'서울 전체'를 누르면 모든 구가 켜짐")
+        return True
+    dlg.run_detail = seoul_whole
     dlg.chips["서울"].click()
-    check("서울" in dlg.regions() and not any(r.startswith("서울 ") for r in dlg.regions())
-          and dlg.whole_chips["서울"].isChecked() and dlg.chips["서울"].text() == "서울",
-          "일부 선택 중 '서울'을 누르면 서울 전체로 (서울 탭 '서울 전체'도 켜짐)")
-    dlg.tabs.setCurrentIndex(1)
-    QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point("마포구").toPoint())
+    check(dlg.regions()[0] == "서울" and not any(r.startswith("서울 ") for r in dlg.regions()), "서울 전체로 바뀌면 구 선택은 지움")
+
+    def seoul_one(d):
+        d.toggle_unit("마포구")
+        return True
+    dlg.run_detail = seoul_one
+    dlg.chips["서울"].click()
     check("서울 마포구" in dlg.regions() and "서울" not in dlg.regions(), "서울 전체에서 구를 누르면 그 구만")
     dlg.close()
 
-    field.run_dialog = lambda d: (d.toggle_province("서울"), d.toggle_unit("경기", "성남시"), d.toggle_unit("경기", "판교"), True)[-1]
+    ok_all = True
+    for prov in units():
+        d = DetailDialog(prov, set(), win)
+        d.show()
+        pump(0.15)
+        miss = [u for u in units()[prov] if d.map.region_at(d.map.widget_point(u)) != u]
+        if miss:
+            ok_all = False
+            print("    눌러지지 않음:", prov, miss)
+        d.close()
+    check(ok_all, f"16개 시·도의 시·군·구 {sum(len(v) for v in units().values())}곳 모두 지도에서 고를 수 있다")
+    check("미추홀구" in units()["인천"] and "군위군" in units()["대구"] and "군위군" not in units()["경북"],
+          "현재 행정구역: 인천 미추홀구, 대구 군위군")
+
+    def via_field(d):
+        d.run_detail = lambda dd: (dd.toggle_whole(), True)[-1]
+        d.open_province("서울")
+        d.run_detail = lambda dd: (dd.toggle_unit("성남시"), True)[-1]
+        d.open_province("경기")
+        return True
+    field.run_dialog = via_field
     field.edit()
     check(field.regions() == ["서울", "경기 성남시"] and field.label.text() == "서울, 경기 성남시", "팝업에서 '선택 완료'하면 요약이 바뀐다")
     field.run_dialog = lambda d: (d.clear(), False)[-1]
     field.edit()
     check(field.regions() == ["서울", "경기 성남시"], "팝업에서 '취소'하면 그대로")
     check(st.save(notify=False) and win.ctrl.settings.regions == ["서울", "경기 성남시"], "고른 지역이 설정에 저장")
-    check(normalize(["서울특별시", "판교", "충청북도", "경기도 성남시", "서울 강남구"]) == ["서울", "경기 성남시", "충북"],
-          "예전 설정의 긴 이름도 정리 (서울 전체가 있으면 구는 생략)")
+    check(normalize(["서울특별시", "판교", "충청북도", "경기도 성남시", "서울 강남구", "부산 해운대구"])
+          == ["서울", "경기 성남시", "충북", "부산 해운대구"], "예전 설정의 긴 이름도 정리 (서울 전체가 있으면 구는 생략)")
     shot(win, "07_settings")
 
     print("[수집 흐름 (작업 스레드 + 큐)]")

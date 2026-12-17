@@ -116,6 +116,9 @@ QTabWidget QScrollArea, QTabWidget QScrollArea > QWidget > QWidget {{ background
 /* 지역 선택 */
 QPushButton#regionChip {{ min-width: 46px; padding: 5px 4px; }}
 QPushButton#regionChip:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 700; }}
+QPushButton#regionChip[partial="true"] {{ background: {BLUE_SOFT}; border-color: {BLUE}; color: {BLUE}; font-weight: 700; }}
+QWidget#mapCard {{ background: #FFFFFF; border: 1px solid {LINE}; border-radius: 10px; }}
+QScrollArea#chipScroll, QScrollArea#chipScroll > QWidget > QWidget {{ background: #FFFFFF; border: none; }}
 QLabel#regionSummary {{ font-weight: 700; color: {BLUE}; font-size: 10.5pt; }}
 
 /* 상세 패널 */

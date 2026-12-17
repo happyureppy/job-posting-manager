@@ -97,44 +97,97 @@ def inner_point(rings):
     return best[1]
 
 
-def build_detail(feats, prefix, group_city):
-    """서울(구) 또는 경기(시·군) 상세 지도. group_city면 '수원시장안구' 같은 구를 '수원시'로 묶는다."""
-    units = {}
-    for f in feats:
-        if not f["properties"]["code"].startswith(prefix):
-            continue
-        name = f["properties"]["name"]
-        if group_city:
-            m = re.match(r"^(.+?시)(.+구)$", name)
-            name = m.group(1) if m else name
-        g = f["geometry"]
-        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
-        units.setdefault(name, []).extend([[project(*pt) for pt in ring] for ring in poly] for poly in polys)
-    xs = [x for ps in units.values() for poly in ps for ring in poly for x, _ in ring]
-    ys = [y for ps in units.values() for poly in ps for ring in poly for _, y in ring]
+PREFIX = {"서울": "11", "부산": "21", "대구": "22", "인천": "23", "광주": "24", "대전": "25", "울산": "26", "세종": "29",
+          "경기": "31", "강원": "32", "충북": "33", "충남": "34", "전북": "35", "전남": "36", "경북": "37", "경남": "38",
+          "제주": "39"}
+METROS = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종"]
+RENAME = {"23": {"남구": "미추홀구"}}     # 2018년 7월 인천 남구 → 미추홀구
+MOVE = {"군위군": ("37", "22")}           # 2023년 7월 경북 군위군 → 대구
+DROP_WEST = {"옹진군": 126.35}             # 인천 옹진군의 먼 섬(백령·대청·연평·덕적도 등)은 지도에서 뺀다 (영흥도는 남음)
+INSET = {"울릉군"}                         # 경북 울릉군은 지도 오른쪽 위 작은 칸으로 옮긴다
+
+
+def province_of(f) -> str:
+    code, name = f["properties"]["code"][:2], f["properties"]["name"]
+    if name in MOVE and code == MOVE[name][0]:
+        code = MOVE[name][1]
+    return next(p for p, c in PREFIX.items() if c == code)
+
+
+def unit_name(f, prov: str) -> str:
+    name = f["properties"]["name"]
+    name = RENAME.get(PREFIX[prov], {}).get(name, name)
+    if prov not in METROS:                 # 도의 '수원시장안구' 같은 구는 '수원시'로 묶는다
+        m = re.match(r"^(.+?시)(.+구)$", name)
+        name = m.group(1) if m else name
+    return name
+
+
+def shape(polys_ll, tf, tol, min_area):
+    """경도·위도 다각형들 → 지도 좌표로 옮기고 단순화."""
+    out = []
+    for poly in polys_ll:
+        rings = []
+        for i, ring in enumerate(poly):
+            pts = [tf(*project(*pt)) for pt in ring]
+            if area(pts) < min_area:
+                if i == 0:
+                    break
+                continue
+            simp = simplify_ring(pts, tol)
+            if len(simp) >= 4:
+                rings.append([[round(x, 1), round(y, 1)] for x, y in simp])
+        if rings:
+            out.append(rings)
+    return out
+
+
+def geo_polys(f):
+    g = f["geometry"]
+    return g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+
+
+def build_detail(muni, provinces, prov):
+    """한 시·도의 시·군·구 지도. 주변 광역시(그 도 안쪽에 있는 곳)는 회색 배경으로 함께 넣는다."""
+    groups = {}
+    for f in muni:
+        if province_of(f) == prov:
+            name = unit_name(f, prov)
+            polys = geo_polys(f)
+            if name in DROP_WEST:
+                polys = [p for p in polys if min(x for x, _ in p[0]) >= DROP_WEST[name]]
+            groups.setdefault(name, []).extend(polys)
+    pts = [project(*pt) for n, ps in groups.items() if n not in INSET for poly in ps for ring in poly[:1] for pt in ring]
+    xs, ys = [x for x, _ in pts], [y for _, y in pts]
     x0, y0 = min(xs), min(ys)
     scale = W / max(max(xs) - x0, max(ys) - y0)
     tf = lambda x, y: ((x - x0) * scale, (y - y0) * scale)  # noqa: E731
-    out = []
-    for name, ps in units.items():
-        polys = []
-        for poly in ps:
-            rings = []
-            for i, ring in enumerate(poly):
-                pts = [tf(x, y) for x, y in ring]
-                if area(pts) < MIN_AREA / 4:
-                    if i == 0:
-                        break
-                    continue
-                s = simplify_ring(pts, TOL * 0.8)
-                if len(s) >= 4:
-                    rings.append([[round(x, 1), round(y, 1)] for x, y in s])
-            if rings:
-                polys.append(rings)
+    regions = []
+    for name, ps in groups.items():
+        polys = shape(ps, tf, TOL * 0.8, MIN_AREA / 4)
+        if name in INSET:   # 오른쪽 위 구석으로 옮긴다
+            ix = [x for p in polys for r in p for x, _ in r]
+            iy = [y for p in polys for r in p for _, y in r]
+            dx = (max(xs) - x0) * scale - max(ix) - 20
+            dy = 40 - min(iy)
+            polys = [[[[round(x + dx, 1), round(y + dy, 1)] for x, y in r] for r in p] for p in polys]
         lx, ly = inner_point([[[tuple(v) for v in r] for r in p] for p in polys])
-        out.append({"name": name, "label": [round(lx, 1), round(ly, 1)], "polygons": polys})
-    return {"width": round((max(xs) - x0) * scale, 1), "height": round((max(ys) - y0) * scale, 1), "regions": out,
-            "transform": [x0, y0, scale]}
+        regions.append({"name": name, "label": [round(lx, 1), round(ly, 1)], "polygons": polys})
+    context = []
+    if prov not in METROS:
+        for other, f in provinces.items():
+            if other not in METROS or other == prov:
+                continue
+            opts = [project(*pt) for poly in geo_polys(f) for pt in poly[0]]
+            cx = sum(x for x, _ in opts) / len(opts)
+            cy = sum(y for _, y in opts) / len(opts)
+            if min(xs) < cx < max(xs) and min(ys) < cy < max(ys):
+                polys = shape(geo_polys(f), tf, TOL * 0.8, MIN_AREA / 4)
+                if polys:
+                    lx, ly = inner_point([[[tuple(v) for v in r] for r in p] for p in polys])
+                    context.append({"name": other, "label": [round(lx, 1), round(ly, 1)], "polygons": polys})
+    return {"width": round((max(xs) - x0) * scale, 1), "height": round((max(ys) - y0) * scale, 1),
+            "regions": regions, "context": context}
 
 
 def main(src, src_muni, dst):
@@ -175,20 +228,14 @@ def main(src, src_muni, dst):
     data = {"width": W, "height": round(height, 1),
             "source": "통계청 SGIS 센서스용 행정구역경계(2018), 공공누리 제1유형", "regions": out}
     muni = json.load(open(src_muni, encoding="utf-8"))["features"]
-    seoul = build_detail(muni, "11", group_city=False)
-    gg = build_detail(muni, "31", group_city=True)
-    # 경기 지도에 서울 자리를 회색으로 보여 주려고 서울 구 모양을 경기 좌표로 옮긴다
-    x0, y0, sc = gg.pop("transform")
-    sx0, sy0, ssc = seoul.pop("transform")
-    ctx = []
-    for r in seoul["regions"]:
-        for poly in r["polygons"]:
-            ctx.append([[[round(((x / ssc + sx0) - x0) * sc, 1), round(((y / ssc + sy0) - y0) * sc, 1)] for x, y in ring]
-                        for ring in poly[:1]])
-    gg["context"] = ctx
-    data["detail"] = {"서울": seoul, "경기": gg}
-    for k, v in data["detail"].items():
-        print(k, len(v["regions"]), "곳, 점", sum(len(r) for x in v["regions"] for p in x["polygons"] for r in p))
+    provinces = {SHORT[f["properties"]["name"]]: f for f in feats}
+    data["detail"] = {}
+    for prov in PREFIX:
+        d = build_detail(muni, provinces, prov)
+        if len(d["regions"]) > 1:            # 세종처럼 나눌 곳이 없으면 상세 지도 없음
+            data["detail"][prov] = d
+        print(prov, len(d["regions"]), "곳, 점", sum(len(r) for x in d["regions"] for p in x["polygons"] for r in p),
+              "· 주변", [c["name"] for c in d["context"]])
     json.dump(data, open(dst, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print(f"{len(out)}개 시·도, 점 {total}개, {round(height)}x{W}")
 

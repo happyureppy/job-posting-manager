@@ -147,6 +147,15 @@ def _unit_stem(unit: str) -> str:
     return unit[:-1] if len(unit) > 2 and unit[-1] in "시군구" else unit
 
 
+def _unit_in(loc: str, unit: str) -> bool:
+    """근무지의 단어 중에 시·군·구가 있는지. '성남시'는 '성남시'·'성남'과 맞고, '서구'는 '달서구'와 맞지 않는다."""
+    stem = _unit_stem(unit)
+    for word in loc.split()[1:] or loc.split():
+        if word in (unit, stem) or (word.startswith(unit) and len(word) > len(unit)):  # '수원시영통구'처럼 붙여 쓴 경우
+            return True
+    return False
+
+
 def matches_region(job: Job, regions: Iterable[str]) -> bool:
     """지역 조건이 없거나 근무지가 비어 있으면 통과.
     - '서울'은 '서울 강남구'와, '충북'은 '충청북도 청주시'와 맞는다.
@@ -159,7 +168,7 @@ def matches_region(job: Job, regions: Iterable[str]) -> bool:
     for r in regions:
         prov, _, unit = r.partition(" ")
         if unit:
-            if _province_match(loc, prov) and _unit_stem(unit) in loc.split(None, 1)[-1]:
+            if _province_match(loc, prov) and _unit_in(loc, unit):
                 return True
             continue
         names = REGION_NAMES.get(r, (r,))
