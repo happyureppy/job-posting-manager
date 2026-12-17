@@ -3,3 +3,7 @@ __pycache__/
 data/*
 !data/api_key.txt
 *.xlsx
+# exe 빌드 결과
+build/
+dist/
+*.spec

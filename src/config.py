@@ -1,17 +1,44 @@
 """경로·기본값 설정과 카카오 API 키 읽기·저장.
 
-폴더 구성: 코드는 src/, 실행하면서 생기는 파일(api_key.txt, jobs.db, logs/)은 data/에 둔다.
+실행하면서 생기는 파일(api_key.txt, jobs.db, logs/)을 두는 데이터 폴더:
+  - python으로 실행: job_manager/data
+  - exe로 실행: %LOCALAPPDATA%\\job-manager  (exe를 옮기거나 새 버전으로 바꿔도 기록이 유지된다)
+  - 환경변수 JOB_MANAGER_DATA가 있으면 그 폴더
 
-카카오 API 키는 코드에 적지 않고 data/api_key.txt에 둔다.
+카카오 API 키는 코드에 적지 않고 데이터 폴더의 api_key.txt에 둔다.
   - 프로그램 설정 탭에서 키를 입력하고 '설정 저장'을 누르거나
-  - 메모장으로 data/api_key.txt를 열어 KAKAO_REST_API_KEY= 뒤에 붙여 넣는다.
-읽는 순서: 환경변수 KAKAO_REST_API_KEY → data/api_key.txt
+  - 메모장으로 api_key.txt를 열어 KAKAO_REST_API_KEY= 뒤에 붙여 넣는다.
+읽는 순서: 환경변수 KAKAO_REST_API_KEY → api_key.txt
 """
 import os
+import sys
 from pathlib import Path
 
+APP_NAME = "job-manager"
+APP_VERSION = "1.1.0-dev"
+FROZEN = bool(getattr(sys, "frozen", False))       # PyInstaller로 만든 exe에서 실행 중인지
+
 SRC_DIR = Path(__file__).resolve().parent          # job_manager/src
-DATA_DIR = SRC_DIR.parent / "data"                 # job_manager/data (처음 저장할 때 만들어짐)
+
+
+def _data_dir() -> Path:
+    override = os.getenv("JOB_MANAGER_DATA", "").strip()
+    if override:
+        return Path(override)
+    if FROZEN:
+        base = os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / APP_NAME
+    return SRC_DIR.parent / "data"
+
+
+DATA_DIR = _data_dir()                             # 처음 저장할 때 만들어짐
+
+
+def data_path_text(*parts: str) -> str:
+    """안내 문구에 보일 데이터 폴더 경로. python 실행이면 'data\\…', exe면 전체 경로."""
+    base = str(DATA_DIR) if (FROZEN or os.getenv("JOB_MANAGER_DATA")) else "data"
+    return "\\".join([base, *parts])
+
 KEY_FILE = DATA_DIR / "api_key.txt"
 KEY_NAME = "KAKAO_REST_API_KEY"
 KEY_TEMPLATE = """# 카카오 REST API 키 입력 파일

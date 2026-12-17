@@ -24,7 +24,7 @@ from pipeline import collect
 def _error_text(where: str, exc: BaseException, prefix: str = "") -> str:
     """오류를 로그 파일에 남기고 화면에 보일 문구를 만든다: 한 줄 요약, 할 일 안내, 로그 위치."""
     try:
-        where_log = f"data\\logs\\{log_exception(where, exc).name}"
+        where_log = config.data_path_text("logs", log_exception(where, exc).name)
     except OSError:                       # 로그 파일조차 못 쓰는 경우에도 화면 안내는 한다
         where_log = "(로그 파일을 쓸 수 없음)"
     tip = hint(exc)
@@ -34,7 +34,7 @@ def _error_text(where: str, exc: BaseException, prefix: str = "") -> str:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("국내 채용공고 수집과 지원 관리")
+        self.title(f"국내 채용공고 수집과 지원 관리  v{config.APP_VERSION}")
         self.geometry("1280x820")
         self.minsize(1000, 640)
         try:
@@ -49,7 +49,7 @@ class App(tk.Tk):
         self.rating_stop = threading.Event()
         self._last_rating_refresh = 0.0
 
-        nb = ttk.Notebook(self)
+        nb = self.notebook = ttk.Notebook(self)
         nb.pack(fill="both", expand=True)
         self.latest = LatestTab(nb, self)
         self.saved = SavedTab(nb, self)
@@ -64,8 +64,24 @@ class App(tk.Tk):
         self.status(f"저장 공고 {len(self.ctrl.saved)}건을 불러왔습니다. '수집 시작'을 누르세요.")
         if self.ctrl.storage.recovered_from:
             messagebox.showwarning("저장 파일 복구", "jobs.db 파일이 손상되어 새로 만들었습니다.\n"
-                                   f"이전 파일은 data\\{self.ctrl.storage.recovered_from.name}로 옮겨 두었습니다.")
+                                   f"이전 파일은 {config.data_path_text(self.ctrl.storage.recovered_from.name)}로 옮겨 두었습니다.")
         self.after(150, self.poll)
+        self.after(400, self.first_run_intro)
+
+    def first_run_intro(self) -> None:
+        """처음 실행이고 카카오 키가 없으면 한 번만 안내하고, 원하면 설정 탭으로 보낸다."""
+        storage = self.ctrl.storage
+        if config.KAKAO_REST_API_KEY or storage.get_setting("intro_shown", False):
+            return
+        storage.set_setting("intro_shown", True)
+        if messagebox.askyesno(
+                "처음 오셨네요",
+                "공고 수집과 블라인드 평점은 바로 쓸 수 있습니다.\n\n"
+                "통근 시간(직선거리·대중교통)을 보려면 카카오 REST API 키가 필요합니다. "
+                "developers.kakao.com에서 무료로 발급받아 설정 탭에 붙여 넣으세요.\n\n"
+                "지금 설정 탭으로 이동할까요?"):
+            self.notebook.select(self.settings)
+            self.settings.key_entry.focus_set()
 
     def report_callback_exception(self, exc, val, tb) -> None:
         """버튼·클릭 등 화면 동작에서 예상하지 못한 오류가 나면, 콘솔에만 찍히고 사라지지 않게
