@@ -306,6 +306,9 @@ def main() -> int:
         if miss:
             ok_all = False
             print("    눌러지지 않음:", prov, miss)
+        if prov in ("부산", "경북", "전남"):
+            d.toggle_unit(units()[prov][0])
+            shot(d, f"11_detail_{prov}")
         d.close()
     check(ok_all, f"16개 시·도의 시·군·구 {sum(len(v) for v in units().values())}곳 모두 지도에서 고를 수 있다")
     check("미추홀구" in units()["인천"] and "군위군" in units()["대구"] and "군위군" not in units()["경북"],
