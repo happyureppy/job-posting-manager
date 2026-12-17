@@ -34,6 +34,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
           PYTHONUNBUFFERED: "1"
+          QT_QPA_FONTDIR: C:\Windows\Fonts   # 창 없는 점검 모드도 Windows 글꼴(맑은 고딕)을 쓰게
         run: |
           mkdir ui-screens
           python tests\ui_qt.py ui-screens > ui-screens\result.txt 2>&1
