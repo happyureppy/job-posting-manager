@@ -97,6 +97,9 @@ def main() -> int:
     win.show()
     pump(0.6)
 
+    print("[스타일]")
+    check("check.png" in app.styleSheet() and "down.png" in app.styleSheet(), "화살표·체크 그림이 스타일에 들어감")
+
     print("[처음 실행]")
     check(any(c[0] == "ask" and "처음" in c[1] for c in CALLS), "키가 없으면 처음 실행 안내를 한 번 띄운다")
     check(win.stack.currentWidget() is win.settings, "안내에서 '예'를 누르면 설정으로 이동")

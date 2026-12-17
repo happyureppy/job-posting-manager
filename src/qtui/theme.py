@@ -100,7 +100,7 @@ QLabel#fieldName {{ color: {MUTED}; }}
 # ---- 화살표·체크 표시 ----
 # QSS는 그림 파일 경로로만 받으므로, 실행할 때 Qt로 작은 PNG를 그려 임시 폴더에 둔다
 # (SVG는 exe에 이미지 플러그인을 따로 넣어야 해서 PNG를 쓴다). QApplication을 만든 뒤에 불러야 한다.
-def _draw(path: str, kind: str, color: str, size: int = 24) -> None:
+def _draw(out: str, kind: str, color: str, size: int = 24) -> None:
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
     img = QImage(size, size, QImage.Format.Format_ARGB32)
@@ -114,12 +114,13 @@ def _draw(path: str, kind: str, color: str, size: int = 24) -> None:
     pts = {"down": [(0.18, 0.36), (0.5, 0.68), (0.82, 0.36)],
            "up": [(0.18, 0.64), (0.5, 0.32), (0.82, 0.64)],
            "check": [(0.2, 0.52), (0.42, 0.74), (0.82, 0.3)]}[kind]
-    path = QPainterPath(QPointF(pts[0][0] * size, pts[0][1] * size))
+    line = QPainterPath(QPointF(pts[0][0] * size, pts[0][1] * size))
     for x, y in pts[1:]:
-        path.lineTo(QPointF(x * size, y * size))
-    p.drawPath(path)
+        line.lineTo(QPointF(x * size, y * size))
+    p.drawPath(line)
     p.end()
-    img.save(path)
+    if not img.save(out):
+        raise OSError(f"아이콘 저장 실패: {out}")
 
 
 def _icon_dir():
