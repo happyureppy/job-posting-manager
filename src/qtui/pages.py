@@ -20,7 +20,7 @@ from errlog import hint, log_exception, short
 from gui.controller import UiSettings
 from models import Job
 from qtui import dialogs
-from qtui.region_map import RegionPicker
+from qtui.region_map import RegionField
 from qtui.table import GEO_TEXT, JobTableModel, JobTableView, rating_text
 
 if TYPE_CHECKING:
@@ -513,6 +513,8 @@ class SettingsPage(QWidget):
         kw.addStretch(1)
         f.addRow("검색어 (분야)", kw)
 
+        self.region_field = RegionField(s.regions)
+        f.addRow("지역", self.region_field)
         self.career = QComboBox()
         self.career.addItems(["전체", "신입", "경력"])
         self.career.setCurrentText(s.career)
@@ -530,14 +532,6 @@ class SettingsPage(QWidget):
         cnt.addWidget(_label(f"조건에 맞는 공고가 이만큼 모이면 멈춥니다 ({config.TARGET_COUNT_MIN}~{config.TARGET_COUNT_MAX})", "hint"))
         cnt.addStretch(1)
         f.addRow("수집 건수", cnt)
-        col.addWidget(g)
-
-        # 지역 (지도에서 시·도 선택)
-        g = QGroupBox("지역")
-        gl = QVBoxLayout(g)
-        self.region_picker = RegionPicker(s.regions)
-        self.region_picker.setMinimumHeight(520)
-        gl.addWidget(self.region_picker)
         col.addWidget(g)
 
         # 통근
@@ -680,7 +674,7 @@ class SettingsPage(QWidget):
         sources = [k for k, box in (("jobkorea", self.src_jobkorea), ("saramin", self.src_saramin)) if box.isChecked()]
         return UiSettings(keywords=[self.kw_list.item(i).text() for i in range(self.kw_list.count())],
                           sources=sources,
-                          regions=self.region_picker.regions(),
+                          regions=self.region_field.regions(),
                           career=self.career.currentText(), target_count=self.target_count.value(),
                           auto_rating=self.auto_rating.isChecked(), auto_commute=self.auto_commute.isChecked(),
                           home_address=self.home.text().strip(), max_commute_min=self.max_min.value())

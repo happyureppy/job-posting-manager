@@ -102,6 +102,16 @@ QMenu::item {{ padding: 5px 18px; }}
 QMenu::item:selected {{ background: {BLUE_SOFT}; color: {BLUE}; }}
 QToolTip {{ background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
 
+/* 탭·팝업 */
+QDialog {{ background: {BG}; }}
+QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 10px; background: #FFFFFF; top: -1px; }}
+QTabBar::tab {{
+    background: transparent; color: {MUTED}; padding: 8px 18px; margin-right: 4px;
+    border: 1px solid transparent; border-top-left-radius: 8px; border-top-right-radius: 8px;
+}}
+QTabBar::tab:selected {{ background: #FFFFFF; color: {BLUE}; font-weight: 700; border-color: {LINE}; border-bottom-color: #FFFFFF; }}
+QTabBar::tab:hover {{ color: {BLUE}; }}
+
 /* 지역 선택 */
 QPushButton#regionChip {{ min-width: 46px; padding: 5px 4px; }}
 QPushButton#regionChip:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 700; }}

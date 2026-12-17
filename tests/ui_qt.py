@@ -114,7 +114,6 @@ def main() -> int:
     print("[처음 실행]")
     check(any(c[0] == "ask" and "처음" in c[1] for c in CALLS), "키가 없으면 처음 실행 안내를 한 번 띄운다")
     check(win.stack.currentWidget() is win.settings, "안내에서 '예'를 누르면 설정으로 이동")
-    shot(win, "03_settings")
     win.nav.setCurrentRow(0)
 
     print("[수집 결과 표시]")
@@ -230,28 +229,60 @@ def main() -> int:
     view.grab().save(str(OUT / "06_career_popup.png"))
     st.career.hidePopup()
 
-    print("[지역 지도]")
-    pick = st.region_picker
-    check(all(pick.map.region_at(pick.map.widget_point(n)) == n for n in ORDER), "17개 시·도 모두 지도에서 눌러 고를 수 있다")
-    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                     pick.map.widget_point("서울").toPoint())
-    check(pick.regions() == ["서울"] and pick.buttons["서울"].isChecked(), "지도에서 서울을 누르면 선택, 버튼도 함께 켜짐")
-    pick.buttons["경기"].click()
-    check(pick.regions() == ["서울", "경기"] and "서울, 경기" in pick.summary.text(), "버튼으로 경기 추가, 요약 표시")
-    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                     pick.map.widget_point("서울").toPoint())
-    check(pick.regions() == ["경기"], "다시 누르면 해제")
-    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(3, 3))
-    check(pick.regions() == ["경기"], "바다(빈 곳)를 누르면 그대로")
-    for n in ("서울", "부산", "제주"):
-        pick.buttons[n].click()
-    check(st.save(notify=False) and win.ctrl.settings.regions == ["서울", "경기", "부산", "제주"], "고른 지역이 설정에 저장")
-    check(normalize(["서울특별시", "판교", "충청북도", "경기"]) == ["서울", "경기", "충북"], "예전 설정의 긴 이름도 지도로 옮김")
-    pump(0.1)
-    st.scroll.ensureWidgetVisible(pick, 0, 0)
+    print("[지역 선택 팝업]")
+    from qtui.region_map import RegionDialog, units
+    field = st.region_field
+    check(field.label.text() == "전국" and st.region_field.button.text().startswith("지도"), "설정에는 요약 한 줄과 버튼만")
+    dlg = RegionDialog(field.regions(), win)
+    dlg.show()
+    pump(0.4)
+    nat = dlg.maps[""]
+    check(all(nat.region_at(nat.widget_point(n)) == n for n in ORDER), "전국 지도: 17개 시·도 모두 눌러 고를 수 있다")
+    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, nat.widget_point("부산").toPoint())
+    check(dlg.regions() == ["부산"], "전국 지도에서 부산 선택")
+    QTest.mouseClick(nat, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(2, 2))
+    check(dlg.regions() == ["부산"], "바다(빈 곳)를 누르면 그대로")
+    dlg.tabs.setCurrentIndex(1)
+    pump(0.3)
+    sm = dlg.maps["서울"]
+    check(all(sm.region_at(sm.widget_point(u)) == u for u in units()["서울"]), "서울 지도: 25개 구 모두 눌러 고를 수 있다")
+    for u in ("강남구", "서초구"):
+        QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point(u).toPoint())
+    check(dlg.regions() == ["서울 강남구", "서울 서초구", "부산"], "서울 강남구·서초구 선택")
+    check(dlg.chips["서울 강남구"].isChecked() and dlg.chips["서울"].text() == "서울 (2)", "버튼 동기화, 전국 탭에 '서울 (2)'")
+    shot(dlg, "08_region_seoul")
+    dlg.tabs.setCurrentIndex(2)
+    pump(0.3)
+    gm = dlg.maps["경기"]
+    check(len(units()["경기"]) == 31 and all(gm.region_at(gm.widget_point(u)) == u for u in units()["경기"]),
+          "경기 지도: 31개 시·군 모두 눌러 고를 수 있다 (구가 있는 시는 하나로)")
+    gm_seoul = gm.widget_point("과천시")
+    check(gm.region_at(gm_seoul) == "과천시", "과천처럼 작은 시도 고를 수 있다")
+    dlg.chips["경기 성남시"].click()
+    QTest.mouseClick(gm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, gm.widget_point("수원시").toPoint())
+    check(dlg.regions() == ["서울 강남구", "서울 서초구", "경기 성남시", "경기 수원시", "부산"], "경기 성남시(버튼)·수원시(지도) 선택")
+    QTest.mouseMove(gm, gm.widget_point("용인시").toPoint())
+    shot(dlg, "09_region_gyeonggi")
+    dlg.tabs.setCurrentIndex(0)
     pump(0.2)
-    QTest.mouseMove(pick.map, pick.map.widget_point("강원").toPoint())
-    shot(win, "07_settings_map")
+    shot(dlg, "10_region_nation")
+    dlg.chips["서울"].click()
+    check("서울" in dlg.regions() and not any(r.startswith("서울 ") for r in dlg.regions()), "일부 선택 중 '서울'을 누르면 서울 전체로")
+    dlg.tabs.setCurrentIndex(1)
+    QTest.mouseClick(sm, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, sm.widget_point("마포구").toPoint())
+    check("서울 마포구" in dlg.regions() and "서울" not in dlg.regions(), "서울 전체에서 구를 누르면 그 구만")
+    dlg.close()
+
+    field.run_dialog = lambda d: (d.toggle_province("서울"), d.toggle_unit("경기", "성남시"), d.toggle_unit("경기", "판교"), True)[-1]
+    field.edit()
+    check(field.regions() == ["서울", "경기 성남시"] and field.label.text() == "서울, 경기 성남시", "팝업에서 '선택 완료'하면 요약이 바뀐다")
+    field.run_dialog = lambda d: (d.clear(), False)[-1]
+    field.edit()
+    check(field.regions() == ["서울", "경기 성남시"], "팝업에서 '취소'하면 그대로")
+    check(st.save(notify=False) and win.ctrl.settings.regions == ["서울", "경기 성남시"], "고른 지역이 설정에 저장")
+    check(normalize(["서울특별시", "판교", "충청북도", "경기도 성남시", "서울 강남구"]) == ["서울", "경기 성남시", "충북"],
+          "예전 설정의 긴 이름도 정리 (서울 전체가 있으면 구는 생략)")
+    shot(win, "07_settings")
 
     print("[수집 흐름 (작업 스레드 + 큐)]")
     win.nav.setCurrentRow(0)
