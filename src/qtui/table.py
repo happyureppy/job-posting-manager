@@ -21,9 +21,9 @@ RATING_TEXT = {"no_match": "기업 확인 필요", "no_review": "리뷰 없음",
 GEO_TEXT = {"address": "상세 주소", "place": "회사명 검색", "district": "시·구 단위(대략)"}
 
 # (칸 이름, 제목, 처음 폭)
-COLUMNS = [("mark", "저장", 52), ("dday", "D-day", 64), ("deadline", "마감", 104), ("source", "출처", 92),
-           ("company", "회사", 160), ("title", "공고명", 340), ("location", "근무지", 120),
-           ("career", "경력", 92), ("rating", "평점", 96), ("commute", "통근", 140)]
+# 출처·경력·학력·주소는 오른쪽 상세 패널에 보여 준다 (표는 비교에 필요한 칸만)
+COLUMNS = [("mark", "저장", 46), ("dday", "D-day", 58), ("deadline", "마감", 92), ("company", "회사", 132),
+           ("title", "공고명", 260), ("location", "근무지", 104), ("rating", "평점", 92), ("commute", "통근", 118)]
 COL = {name: i for i, (name, _, _) in enumerate(COLUMNS)}
 
 
@@ -74,11 +74,9 @@ class JobTableModel(QAbstractTableModel):
             "mark": "",
             "dday": job.d_day_label(self.now),
             "deadline": job.deadline_label(),
-            "source": job.source_label,
             "company": job.company,
             "title": job.title,
             "location": job.location or "확인 필요",
-            "career": job.career,
             "rating": rating_text(job),
             "commute": commute_text(job.commute),
         }[name]
@@ -104,7 +102,7 @@ class JobTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole and col in (COL["mark"], COL["dday"]):
             return int(Qt.AlignmentFlag.AlignCenter)
         if role == Qt.ItemDataRole.ToolTipRole and col == COL["title"]:
-            return f"{job.company}\n{job.title}\n(두 번 누르면 원문 열기)"
+            return f"{job.company}\n{job.title}\n{job.source_label} · {job.career or '경력 확인 필요'}\n(두 번 누르면 원문 열기)"
         return None
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):  # noqa: N802

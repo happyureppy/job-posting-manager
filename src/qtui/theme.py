@@ -56,12 +56,11 @@ QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QListWidget#keywords {{
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{ border-color: {BLUE}; }}
 QLineEdit#search {{ padding-left: 10px; min-width: 220px; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
 QListWidget#keywords::item {{ padding: 4px 6px; border-radius: 5px; }}
 QListWidget#keywords::item:selected {{ background: {BLUE_SOFT}; color: {BLUE}; }}
 QCheckBox {{ spacing: 6px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid #B8BCC2; border-radius: 4px; background: #FFFFFF; }}
-QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: none; }}
+QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; }}
 QCheckBox::indicator:hover {{ border-color: {BLUE}; }}
 
 /* 공고 표 */
@@ -96,4 +95,64 @@ QLabel#detailCompany {{ color: {BLUE}; font-weight: 700; }}
 QLabel#chip {{ background: {BLUE_SOFT}; color: {BLUE}; border-radius: 9px; padding: 2px 9px; font-weight: 700; }}
 QLabel#chipMuted {{ background: #EEF0F2; color: {MUTED}; border-radius: 9px; padding: 2px 9px; }}
 QLabel#fieldName {{ color: {MUTED}; }}
+"""
+
+# ---- 화살표·체크 표시 ----
+# QSS는 그림 파일 경로로만 받으므로, 실행할 때 Qt로 작은 PNG를 그려 임시 폴더에 둔다
+# (SVG는 exe에 이미지 플러그인을 따로 넣어야 해서 PNG를 쓴다). QApplication을 만든 뒤에 불러야 한다.
+def _draw(path: str, kind: str, color: str, size: int = 24) -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+    img = QImage(size, size, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color), size * 0.16)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    pts = {"down": [(0.18, 0.36), (0.5, 0.68), (0.82, 0.36)],
+           "up": [(0.18, 0.64), (0.5, 0.32), (0.82, 0.64)],
+           "check": [(0.2, 0.52), (0.42, 0.74), (0.82, 0.3)]}[kind]
+    path = QPainterPath(QPointF(pts[0][0] * size, pts[0][1] * size))
+    for x, y in pts[1:]:
+        path.lineTo(QPointF(x * size, y * size))
+    p.drawPath(path)
+    p.end()
+    img.save(path)
+
+
+def _icon_dir():
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.gettempdir()) / "job-manager-ui"
+    d.mkdir(parents=True, exist_ok=True)
+    _draw(str(d / "down.png"), "down", MUTED)
+    _draw(str(d / "up.png"), "up", MUTED)
+    _draw(str(d / "check.png"), "check", "#FFFFFF")
+    return d.as_posix()
+
+
+def stylesheet() -> str:
+    """QSS + 화살표·체크 그림 규칙. 그림 파일을 못 만들면 그림 없이 기본 QSS만."""
+    try:
+        d = _icon_dir()
+    except Exception:  # noqa: BLE001 - 그림이 없어도 화면은 뜬다
+        return QSS
+    return QSS + f"""
+QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox::down-arrow {{ image: url({d}/down.png); width: 10px; height: 10px; }}
+QComboBox QAbstractItemView {{ border: 1px solid {LINE}; selection-background-color: {BLUE_SOFT}; selection-color: {TEXT}; }}
+QSpinBox {{ padding-right: 22px; }}
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border; width: 20px; border: none; background: transparent;
+}}
+QSpinBox::up-button {{ subcontrol-position: top right; }}
+QSpinBox::down-button {{ subcontrol-position: bottom right; }}
+QSpinBox::up-arrow {{ image: url({d}/up.png); width: 9px; height: 9px; }}
+QSpinBox::down-arrow {{ image: url({d}/down.png); width: 9px; height: 9px; }}
+QCheckBox::indicator:checked {{ image: url({d}/check.png); }}
+QTableView::indicator {{ width: 16px; height: 16px; border: 1px solid #B8BCC2; border-radius: 4px; background: #FFFFFF; }}
+QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url({d}/check.png); }}
+QTableView::indicator:hover {{ border-color: {BLUE}; }}
 """

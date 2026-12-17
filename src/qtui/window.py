@@ -292,6 +292,7 @@ class MainWindow(QMainWindow):
             self.refresh()
         elif kind == "error":
             self.set_busy(False)
+            self.status(payload.splitlines()[0])
             self.latest.write_log(payload)
             dialogs.error(self, "오류", payload)
 
@@ -315,7 +316,7 @@ def make_app() -> QApplication:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("채용공고 관리")
     app.setStyle("Fusion")
-    app.setStyleSheet(theme.QSS)
+    app.setStyleSheet(theme.stylesheet())
     return app
 
 
