@@ -44,6 +44,12 @@ def selftest() -> list[str]:
         probe.unlink()
     except Exception as e:  # noqa: BLE001
         problems.append(f"데이터 폴더 쓰기 실패: {e!r}")
+    try:  # 지역 선택 지도 데이터
+        from qtui.region_map import MAP_FILE
+        if not MAP_FILE.exists():
+            problems.append(f"지도 데이터 없음: {MAP_FILE}")
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"지도 데이터 확인 실패: {e!r}")
     return problems
 
 

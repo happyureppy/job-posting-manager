@@ -126,12 +126,29 @@ def is_domestic(job: Job) -> bool:
     return not location or location.startswith(DOMESTIC_PREFIXES)
 
 
+# 시·도 짧은 이름 → 근무지에 적힐 수 있는 이름들 (사이트마다 '충북'·'충청북도'처럼 다르게 적는다)
+REGION_NAMES = {
+    "서울": ("서울",), "부산": ("부산",), "대구": ("대구",), "인천": ("인천",), "광주": ("광주",),
+    "대전": ("대전",), "울산": ("울산",), "세종": ("세종",), "경기": ("경기",), "강원": ("강원",),
+    "충북": ("충북", "충청북도"), "충남": ("충남", "충청남도"), "전북": ("전북", "전라북도"),
+    "전남": ("전남", "전라남도"), "경북": ("경북", "경상북도"), "경남": ("경남", "경상남도"), "제주": ("제주",),
+}
+
+
 def matches_region(job: Job, regions: Iterable[str]) -> bool:
-    """지역 조건이 없거나 근무지가 비어 있으면 통과. '서울'은 '서울 강남구'와 맞는다."""
+    """지역 조건이 없거나 근무지가 비어 있으면 통과. '서울'은 '서울 강남구'와, '충북'은 '충청북도 청주시'와 맞는다.
+    '광주'(광주광역시)는 근무지가 '광주'로 시작할 때만 맞는다 ('경기 광주시'와 구분)."""
     regions = [r.strip() for r in regions if r.strip()]
-    if not regions or not job.location:
+    loc = job.location.strip()
+    if not regions or not loc:
         return True
-    return any(job.location.startswith(r) or r in job.location for r in regions)
+    for r in regions:
+        names = REGION_NAMES.get(r, (r,))
+        if any(loc.startswith(n) for n in names):
+            return True
+        if r != "광주" and any(n in loc for n in names):
+            return True
+    return False
 
 
 def matches_career(job: Job, career: str) -> bool:

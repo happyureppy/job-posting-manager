@@ -89,6 +89,24 @@ QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 4px; color
 QGroupBox QLabel, QGroupBox QCheckBox {{ font-weight: 400; }}
 QScrollArea {{ border: none; background: transparent; }}
 
+/* 드롭다운 목록·메뉴·툴팁: Windows 다크 모드에서도 밝게 */
+QComboBox QAbstractItemView {{
+    background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; outline: 0; padding: 4px;
+}}
+QComboBox QAbstractItemView::item {{ min-height: 26px; padding: 0 8px; color: {TEXT}; }}
+QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover {{
+    background: {BLUE_SOFT}; color: {BLUE};
+}}
+QMenu {{ background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; padding: 4px; }}
+QMenu::item {{ padding: 5px 18px; }}
+QMenu::item:selected {{ background: {BLUE_SOFT}; color: {BLUE}; }}
+QToolTip {{ background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
+
+/* 지역 선택 */
+QPushButton#regionChip {{ min-width: 46px; padding: 5px 4px; }}
+QPushButton#regionChip:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 700; }}
+QLabel#regionSummary {{ font-weight: 700; color: {BLUE}; font-size: 10.5pt; }}
+
 /* 상세 패널 */
 QLabel#detailTitle {{ font-size: 12.5pt; font-weight: 700; }}
 QLabel#detailCompany {{ color: {BLUE}; font-weight: 700; }}
@@ -143,7 +161,6 @@ def stylesheet() -> str:
     return QSS + f"""
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: url({d}/down.png); width: 10px; height: 10px; }}
-QComboBox QAbstractItemView {{ border: 1px solid {LINE}; selection-background-color: {BLUE_SOFT}; selection-color: {TEXT}; }}
 QSpinBox {{ padding-right: 22px; }}
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border; width: 20px; border: none; background: transparent;
@@ -157,3 +174,24 @@ QTableView::indicator {{ width: 16px; height: 16px; border: 1px solid #B8BCC2; b
 QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url({d}/check.png); }}
 QTableView::indicator:hover {{ border-color: {BLUE}; }}
 """
+
+
+def light_palette():
+    """Windows가 다크 모드여도 프로그램은 항상 밝은 색으로 (QSS가 칠하지 않는 곳까지)."""
+    from PySide6.QtGui import QColor, QPalette
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: BG, QPalette.ColorRole.WindowText: TEXT,
+        QPalette.ColorRole.Base: "#FFFFFF", QPalette.ColorRole.AlternateBase: "#FAFBFC",
+        QPalette.ColorRole.Text: TEXT, QPalette.ColorRole.Button: "#FFFFFF", QPalette.ColorRole.ButtonText: TEXT,
+        QPalette.ColorRole.ToolTipBase: "#FFFFFF", QPalette.ColorRole.ToolTipText: TEXT,
+        QPalette.ColorRole.Highlight: BLUE_SOFT, QPalette.ColorRole.HighlightedText: TEXT,
+        QPalette.ColorRole.PlaceholderText: "#9AA0A6", QPalette.ColorRole.Link: BLUE,
+        QPalette.ColorRole.Light: "#FFFFFF", QPalette.ColorRole.Midlight: "#F0F2F4",
+        QPalette.ColorRole.Mid: "#C8CCD2", QPalette.ColorRole.Dark: "#A0A4AB", QPalette.ColorRole.Shadow: "#6B7280",
+    }
+    for role, color in roles.items():
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, QColor("#B8BCC2"))
+    return pal

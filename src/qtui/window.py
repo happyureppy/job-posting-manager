@@ -316,6 +316,12 @@ def make_app() -> QApplication:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("채용공고 관리")
     app.setStyle("Fusion")
+    try:   # Qt 6.8+: Windows 다크 모드를 따라가지 않고 밝은 화면으로
+        from PySide6.QtCore import Qt
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    except (AttributeError, ImportError):
+        pass
+    app.setPalette(theme.light_palette())
     app.setStyleSheet(theme.stylesheet())
     return app
 

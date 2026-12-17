@@ -21,13 +21,16 @@ sys.path.insert(0, str(ROOT / "src"))
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "ui-screens")
 OUT.mkdir(parents=True, exist_ok=True)
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QPalette  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import config  # noqa: E402
 from models import Commute, Company, Geo, Job  # noqa: E402
 from pipeline import CollectResult  # noqa: E402
 from qtui import dialogs, window  # noqa: E402
+from qtui.region_map import ORDER, normalize  # noqa: E402
 
 # ---- 안내 창 대신 기록 ----
 CALLS: list[tuple] = []
@@ -91,6 +94,12 @@ def sample_jobs() -> list[Job]:
 
 
 def main() -> int:
+    # Windows 다크 모드 흉내: 어두운 팔레트가 먼저 깔려 있어도 프로그램은 밝게 그려야 한다
+    first = QApplication.instance() or QApplication(sys.argv)
+    dark = QPalette()
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base, QPalette.ColorRole.Button):
+        dark.setColor(role, QColor("#202020"))
+    first.setPalette(dark)
     app = window.make_app()
     win = window.MainWindow()
     win.resize(1440, 900)
@@ -99,6 +108,8 @@ def main() -> int:
 
     print("[스타일]")
     check("check.png" in app.styleSheet() and "down.png" in app.styleSheet(), "화살표·체크 그림이 스타일에 들어감")
+
+    check(app.palette().color(QPalette.ColorRole.Base) == QColor("#FFFFFF"), "다크 모드여도 밝은 팔레트")
 
     print("[처음 실행]")
     check(any(c[0] == "ask" and "처음" in c[1] for c in CALLS), "키가 없으면 처음 실행 안내를 한 번 띄운다")
@@ -208,6 +219,39 @@ def main() -> int:
     st.backup_db()
     check(backup.exists() and backup.stat().st_size > 0, "저장 공고 백업 (jobs.db 복사)")
     ANSWERS["save_path"] = ""
+
+    print("[경력 선택 목록]")
+    st.career.showPopup()
+    pump(0.3)
+    view = st.career.view()
+    img = view.grab().toImage()
+    bg = QColor(img.pixel(img.width() - 4, img.height() // 2))
+    check(bg.lightness() > 200, f"경력 드롭다운 목록이 밝은 배경 (밝기 {bg.lightness()})")
+    view.grab().save(str(OUT / "06_career_popup.png"))
+    st.career.hidePopup()
+
+    print("[지역 지도]")
+    pick = st.region_picker
+    check(all(pick.map.region_at(pick.map.widget_point(n)) == n for n in ORDER), "17개 시·도 모두 지도에서 눌러 고를 수 있다")
+    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     pick.map.widget_point("서울").toPoint())
+    check(pick.regions() == ["서울"] and pick.buttons["서울"].isChecked(), "지도에서 서울을 누르면 선택, 버튼도 함께 켜짐")
+    pick.buttons["경기"].click()
+    check(pick.regions() == ["서울", "경기"] and "서울, 경기" in pick.summary.text(), "버튼으로 경기 추가, 요약 표시")
+    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     pick.map.widget_point("서울").toPoint())
+    check(pick.regions() == ["경기"], "다시 누르면 해제")
+    QTest.mouseClick(pick.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(3, 3))
+    check(pick.regions() == ["경기"], "바다(빈 곳)를 누르면 그대로")
+    for n in ("서울", "부산", "제주"):
+        pick.buttons[n].click()
+    check(st.save(notify=False) and win.ctrl.settings.regions == ["서울", "경기", "부산", "제주"], "고른 지역이 설정에 저장")
+    check(normalize(["서울특별시", "판교", "충청북도", "경기"]) == ["서울", "경기", "충북"], "예전 설정의 긴 이름도 지도로 옮김")
+    pump(0.1)
+    st.scroll.ensureWidgetVisible(pick, 0, 0)
+    pump(0.2)
+    QTest.mouseMove(pick.map, pick.map.widget_point("강원").toPoint())
+    shot(win, "07_settings_map")
 
     print("[수집 흐름 (작업 스레드 + 큐)]")
     win.nav.setCurrentRow(0)

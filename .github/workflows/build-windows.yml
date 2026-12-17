@@ -57,6 +57,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name JobManager --paths src --collect-data selenium
+          --add-data "src/qtui/korea_map.json;qtui"
           --exclude-module tkinter
           src/main.py
 
