@@ -149,8 +149,8 @@ def main() -> int:
     win.nav.setCurrentRow(0)
 
     print("[수집 결과 표시]")
-    win.ctrl.settings.home_address = "광운대역"
-    win.ctrl.home = Geo(37.62, 127.06, "place")
+    win.ctrl.settings.home_address = "테스트역"
+    win.ctrl.home = Geo(37.50, 127.00, "place")
     win.ctrl.accept_results(sample_jobs())
     win.refresh()
     page = win.latest

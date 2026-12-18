@@ -28,7 +28,7 @@ class FakeClient:
         self.api_key = "x"
 
     def geocode_address(self, q):
-        return (37.62, 127.06) if "광운로" in q else (37.50, 127.03)
+        return (37.50, 127.00) if "테스트로" in q else (37.50, 127.03)
 
     def search_place(self, q):
         return None
@@ -48,10 +48,10 @@ class ControllerTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_settings_roundtrip_and_validation(self):
-        s = UiSettings(keywords=["데이터 엔지니어", "ETL"], regions=["서울"], home_address="광운로 20")
+        s = UiSettings(keywords=["데이터 엔지니어", "ETL"], regions=["서울"], home_address="테스트로 20")
         self.assertEqual(self.c.save_settings(s), [])
         again = Controller(self.c.storage, self.c.client).settings
-        self.assertEqual((again.keywords, again.home_address), (["데이터 엔지니어", "ETL"], "광운로 20"))
+        self.assertEqual((again.keywords, again.home_address), (["데이터 엔지니어", "ETL"], "테스트로 20"))
         self.assertFalse(hasattr(again, "blind_aliases"))
         self.assertTrue(self.c.save_settings(UiSettings(keywords=[" "])))
         self.assertFalse(hasattr(again, "field_name"))
@@ -94,7 +94,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual([j.job_id for j in self.c.view("latest", "deadline", now=later)], ["2", "3", "1"])
 
     def test_drive_and_route_url(self):
-        self.c.settings.home_address = "서울 노원구 광운로 20"
+        self.c.settings.home_address = "테스트로 20"
         import config
         old, config.KAKAO_REST_API_KEY = config.KAKAO_REST_API_KEY, "x"
         try:

@@ -9,7 +9,7 @@ sys.path[:0] = [str(ROOT)]
 
 import config
 
-KEY = "0123456789abcdef0123456789abcdef"
+KEY = "dummy-key-for-config-test"
 
 
 class KeyFileTest(unittest.TestCase):

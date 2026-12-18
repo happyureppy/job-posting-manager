@@ -32,8 +32,8 @@ class TmpDir(unittest.TestCase):
 class KeyFileTest(TmpDir):
     def test_key_file_saved_as_cp949(self):
         p = self.dir / "api_key.txt"
-        p.write_bytes("# 카카오 키 파일\nKAKAO_REST_API_KEY=abcdefabcdefabcdefabcdefabcdef12\n".encode("cp949"))
-        self.assertEqual(config.read_key_file(p), "abcdefabcdefabcdefabcdefabcdef12")
+        p.write_bytes("# 카카오 키 파일\nKAKAO_REST_API_KEY=dummy-key-for-encoding-test\n".encode("cp949"))
+        self.assertEqual(config.read_key_file(p), "dummy-key-for-encoding-test")
 
     def test_key_file_binary_garbage(self):
         p = self.dir / "api_key.txt"
@@ -123,9 +123,9 @@ class KakaoTest(TmpDir):
         ok = {"routes": [{"result_code": 0, "summary": {"distance": 9000, "duration": 1500}}]}
         counter = kakao_api.UsageCounter(self.dir / "usage.json", limit=900)
         c = kakao_api.KakaoClient(api_key="k" * 32, session=Session(ok), counter=counter)
-        self.assertEqual(c.drive_minutes((37.62, 127.06), (37.50, 127.03)), (25, "ok"))
+        self.assertEqual(c.drive_minutes((37.51, 127.01), (37.50, 127.03)), (25, "ok"))
         self.assertEqual(seen["url"], "https://apis-navi.kakaomobility.com/v1/directions")
-        self.assertEqual((seen["params"]["origin"], seen["params"]["destination"]), ("127.06,37.62", "127.03,37.5"))
+        self.assertEqual((seen["params"]["origin"], seen["params"]["destination"]), ("127.01,37.51", "127.03,37.5"))
         self.assertEqual(seen["headers"]["Authorization"], "KakaoAK " + "k" * 32)
         self.assertEqual(counter.used_today(), 1)
 

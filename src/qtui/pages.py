@@ -585,7 +585,7 @@ class SettingsPage(QWidget):
         f.addRow("", self.key_state)
         self._show_key_state()
         self.home = QLineEdit(s.home_address)
-        self.home.setPlaceholderText("예: 광운대역, 서울 노원구 광운로 20")
+        self.home.setPlaceholderText("출발지 주소 또는 역 이름을 입력하세요")
         self.home.setMaximumWidth(360)
         f.addRow("출발지", self.home)
         mm = QHBoxLayout()
