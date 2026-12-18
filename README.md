@@ -7,7 +7,7 @@
 - **v1.1**: exe 배포, Qt(PySide6) 화면, 지도로 지역 선택(시·도 → 시·군·구), 사용법 안내
 - **v1.0**: 업무자동화와 파이썬 기말과제 제출본 (`기말과제/job_manager` 폴더, GitHub `assignment-v1.0` 브랜치)
 
-## exe로 실행하기 (Python 필요 없음)
+## exe로 실행하기
 1. `build_exe.bat`로 만든 `dist/JobManager.exe`를 원하는 곳에 두고 실행합니다 (지인에게는 이 파일 하나만 전달).
 2. 처음 실행할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다 (코드 서명이 없는 exe라서 뜨는 안내).
 3. 처음 켜면 사용법 팝업이 뜹니다. 설정에서 검색 조건을 정하고 최신 공고에서 `수집 시작`을 누르면 됩니다.
@@ -21,7 +21,7 @@ Windows, Python 3.10 이상, Chrome
 python -m pip install -r src/requirements.txt
 python src/main.py
 ```
-Python으로 실행하면 키·기록은 `data/` 폴더에 저장됩니다 (처음 실행할 때 만들어짐).
+Python으로 실행하면 키·기록은 `data/` 폴더에 저장됩니다 (최초 실행시 생성).
 
 ### 카카오 API 키 (통근 시간 계산용, 없으면 통근 계산만 꺼짐)
 1. https://developers.kakao.com 로그인 → 내 애플리케이션 → 애플리케이션 추가 (**앱은 하나만**: 무료 호출량은 처음 활성화한 앱에만 제공)
