@@ -1,0 +1,46 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release: v')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      JOB_MANAGER_DATA: ${{ github.workspace }}\data
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r src/requirements.txt pyinstaller
+      - run: python -m unittest discover -s tests
+      - name: Build Windows executable
+        run: >
+          python -m PyInstaller --onefile --windowed --name JobManager --paths src
+          --collect-data selenium --collect-submodules selenium
+          --add-data "src/qtui/korea_map.json;qtui" --exclude-module tkinter src/main.py
+      - name: Verify executable and checksum
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'selftest.txt'
+          $p = Start-Process -FilePath dist/JobManager.exe -ArgumentList "--selftest `"$report`"" -PassThru -Wait -WindowStyle Hidden
+          Get-Content $report
+          if ($p.ExitCode -ne 0 -or (Get-Content $report -Tail 1) -ne 'OK') { throw 'Self-test failed' }
+          $hash = (Get-FileHash dist/JobManager.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  JobManager.exe" | Set-Content dist/JobManager.exe.sha256 -Encoding ascii
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = python src/main.py --version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          gh release create "v$version" dist/JobManager.exe dist/JobManager.exe.sha256 --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "JobManager v$version" --notes "Windows x64용 JobManager.exe를 다운로드해 실행하세요. Chrome이 필요합니다. SHA-256 검증 파일을 함께 제공합니다."

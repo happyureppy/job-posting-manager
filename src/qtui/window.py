@@ -53,8 +53,6 @@ class MainWindow(QMainWindow):
         self.q: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
         self.busy = False
-        self.rating_running = False
-        self.rating_stop = threading.Event()
         self._last_rating_refresh = 0.0
 
         root = QWidget()
@@ -148,6 +146,10 @@ class MainWindow(QMainWindow):
     def set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         self.latest.set_busy(busy)
+        self.settings.setEnabled(not busy)
+        for page in (self.latest, self.saved):
+            page.commute_btn.setEnabled(not busy)
+            page.rating_btn.setEnabled(not busy)
         if busy and text:
             self.status(text)
 
@@ -176,15 +178,18 @@ class MainWindow(QMainWindow):
             pass
         dialogs.error(self, "오류", _error_text("화면 동작", exc, "처리하지 못한 오류가 났습니다: "))
 
-    def run_bg(self, fn, text: str) -> None:
-        """네트워크 작업 fn을 스레드에서 실행하고, 끝나면 돌려준 문구를 상태줄에 띄운다."""
+    def start_commute(self, jobs: list[Job], note: str = "") -> None:
+        """통근 조회 결과는 화면 스레드에서 두 탭에 반영한다."""
         if self.busy:
             return
+        text = f"직선거리·자동차 시간 {len(jobs)}건 조회 중…"
+        self.stop_event.clear()
         self.set_busy(True, text)
 
         def work():
             try:
-                self.q.put(("done_bg", fn()))
+                msg = self.ctrl.fill_drive(jobs, stop=self.stop_event.is_set)
+                self.q.put(("commute_done", (jobs, msg + note)))
             except Exception as e:
                 self.q.put(("error", _error_text(text, e)))
         threading.Thread(target=work, daemon=True).start()
@@ -197,7 +202,6 @@ class MainWindow(QMainWindow):
             self.go_settings()
             return
         settings = self.ctrl.settings.to_collect()
-        self.rating_stop.set()
         self.stop_event.clear()
         self.set_busy(True, "수집 중… (Chrome 창이 열립니다)")
         log = self.latest.write_log
@@ -220,51 +224,56 @@ class MainWindow(QMainWindow):
             if has_home and not self.stop_event.is_set() and result.jobs:
                 self.q.put(("log", f"통근 계산 중: {len(result.jobs)}건의 직선거리와 자동차 시간…"))
                 try:
-                    msg = self.ctrl.fill_drive(result.jobs)
+                    msg = self.ctrl.fill_drive(result.jobs, stop=self.stop_event.is_set)
                 except Exception as e:
                     msg = _error_text("통근 계산", e, "통근 계산 실패: ").splitlines()[0]
                 self.q.put(("log", msg))
+            result.stopped = result.stopped or self.stop_event.is_set()
             self.q.put(("collected", result))
         threading.Thread(target=work, daemon=True).start()
 
     def stop_collect(self) -> None:
         self.stop_event.set()
-        self.latest.write_log("중지 요청: 현재 페이지까지만 처리합니다.")
+        self.latest.write_log("중지 요청: 진행 중인 요청 묶음까지만 처리합니다.")
 
     def start_ratings(self, jobs: list[Job], force: bool = False) -> None:
         """평점 조회 (수집과 별도 스레드, 창 없는 Chrome). 그동안 목록은 계속 쓸 수 있다."""
-        if self.rating_running:
-            self.status("평점 조회가 이미 진행 중입니다.")
+        if self.busy:
+            self.status("진행 중인 작업을 마친 뒤 평점을 조회할 수 있습니다.")
             return
         names = self.ctrl.rating_targets(jobs, force=force)
         if not names:
             self.status("조회할 회사가 없습니다.")
             return
-        self.rating_running = True
-        self.rating_stop.clear()
+        self.stop_event.clear()
+        self.set_busy(True, "평점 조회 중…")
         self.latest.write_log(f"잡플래닛 평점 조회 시작: {len(names)}개 회사")
 
         def work():
-            from scraper import jobplanet
-            from scraper.driver import make_driver
-            ok, driver, count = 0, None, [0]
+            ok, driver, count = 0, None, 0
 
             def each(name, r):
-                nonlocal ok
-                count[0] += 1
+                nonlocal ok, count
+                count += 1
                 ok += r.rating_status == "ok"
-                self.q.put(("rating", (name, r, count[0], len(names))))
+                self.q.put(("rating", (name, r, count, len(names))))
             try:
+                from scraper import jobplanet
+                from scraper.driver import make_driver
                 driver = make_driver(headless=config.RATING_HEADLESS)
                 jobplanet.read_ratings(driver, names, log=lambda m: self.q.put(("log", m)),
-                                       stop=self.rating_stop.is_set, on_result=each,
+                                       stop=self.stop_event.is_set, on_result=each,
                                        interval=config.RATING_INTERVAL_SEC)
             except Exception as e:
                 self.q.put(("log", " ".join(_error_text("평점 조회", e, "평점 조회 중단: ").split("\n\n"))))
             finally:
-                if driver:
-                    driver.quit()
-                self.q.put(("ratings_done", (ok, len(names))))
+                try:
+                    if driver:
+                        driver.quit()
+                except Exception as e:
+                    self.q.put(("log", _error_text("평점 조회 창 종료", e)))
+                finally:
+                    self.q.put(("ratings_done", (ok, count, len(names))))
         threading.Thread(target=work, daemon=True).start()
 
     def poll(self) -> None:
@@ -277,9 +286,8 @@ class MainWindow(QMainWindow):
             try:
                 self._handle(kind, payload)
             except Exception as e:
-                self.set_busy(False)
-                if kind == "ratings_done":
-                    self.rating_running = False
+                if kind not in ("log", "rating"):
+                    self.set_busy(False)
                 text = _error_text(f"화면 반영({kind})", e)
                 self.latest.write_log(text)
                 self.status(text.splitlines()[0])
@@ -290,10 +298,21 @@ class MainWindow(QMainWindow):
             self.status(payload)
         elif kind == "collected":
             self.set_busy(False)
+            if payload.failed or (payload.stopped and not payload.jobs):
+                reason = "수집 실패" if payload.failed else "수집 중지"
+                msg = f"{reason} · 이전 목록을 유지합니다. 진행 기록을 확인하세요."
+                self.latest.write_log(msg)
+                self.status(msg)
+                return
             self.ctrl.accept_results(payload.jobs)
             self.latest.model.clear_checks()
             secs = sum(payload.seconds.values())
-            msg = f"수집 완료: {len(payload.jobs)}건 (원본 {payload.raw_count}건, {secs:.0f}초)"
+            state = "수집 중지" if payload.stopped else "수집 완료"
+            if "중단" in payload.statuses:
+                state = "수집 중단"
+            elif payload.search_errors:
+                state += f" · 일부 검색 실패 {payload.search_errors}건"
+            msg = f"{state}: {len(payload.jobs)}건 (원본 {payload.raw_count}건, {secs:.0f}초)"
             self.latest.write_log(msg)
             self.status(msg)
             self.refresh()
@@ -305,15 +324,18 @@ class MainWindow(QMainWindow):
                 self._last_rating_refresh = time.monotonic()
                 self.refresh()
         elif kind == "ratings_done":
-            ok, n = payload
-            self.rating_running = False
-            msg = f"평점 조회 완료: {n}개 회사 중 {ok}곳 확인 (나머지는 '기업 확인 필요' 등으로 표시)"
+            ok, count, n = payload
+            self.set_busy(False)
+            state = "완료" if count == n else "중단"
+            msg = f"평점 조회 {state}: {n}개 회사 중 {count}곳 조회, {ok}곳 평점 확인"
             self.latest.write_log(msg)
             self.status(msg)
             self.refresh()
-        elif kind == "done_bg":
+        elif kind == "commute_done":
             self.set_busy(False)
-            self.status(payload or "완료")
+            jobs, msg = payload
+            self.ctrl.sync_drive(jobs)
+            self.status(msg)
             self.refresh()
         elif kind == "error":
             self.set_busy(False)
@@ -330,7 +352,6 @@ class MainWindow(QMainWindow):
         except Exception as e:
             log_exception("창 닫기(설정 확인)", e)
         self.stop_event.set()
-        self.rating_stop.set()
         self.timer.stop()
         for step in (self.latest.detail.save, self.saved.detail.save, self.ctrl.storage.close):
             try:

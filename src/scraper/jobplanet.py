@@ -14,6 +14,7 @@ import html
 import json
 import re
 import time
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
@@ -56,7 +57,7 @@ def spelled_key(name: str) -> str:
 
 def search_page(name: str) -> str:
     """사람이 직접 찾아볼 때 여는 잡플래닛 검색 주소."""
-    return SEARCH_URL.format(q=quote(name or ""))
+    return SEARCH_URL.format(q=quote(name or "", safe=""))
 
 
 def parse_og_title(text: str) -> Optional[dict]:
@@ -92,9 +93,12 @@ class CompanyIndex:
             data = json.loads(gzip.decompress(idx.path.read_bytes()).decode("utf-8"))
             built = datetime.fromisoformat(data["built"])
             if data.get("v") == INDEX_VERSION and idx.today - built <= timedelta(days=INDEX_DAYS):
-                idx.built, idx.files, idx.done = data["built"], list(data["files"]), int(data["done"])
-                idx.ids = dict(data["ids"])
-        except (OSError, ValueError, KeyError, TypeError):
+                files, done, ids = data["files"], data["done"], data["ids"]
+                if (isinstance(files, list) and all(isinstance(f, str) for f in files)
+                        and type(done) is int and 0 <= done <= len(files) and isinstance(ids, dict)
+                        and all(isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) for v in ids.values())):
+                    idx.built, idx.files, idx.done, idx.ids = data["built"], files, done, ids
+        except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError):
             pass
         return idx
 
@@ -148,12 +152,14 @@ def find_ids(driver, names: list[str], log=print, stop: Callable[[], bool] = lam
     from scraper.common import fetch_many
     idx = index or shared_index()
     missing = {n for n in names if company_key(n) and idx.find(n) is None}
-    if missing and not idx.complete:
+    if missing and not idx.complete and not stop():
         if not idx.files:
-            res = fetch_many(driver, ORIGIN, [SITEMAP_URL], "text", gap=0, timeout=20)[0]
-            set_sitemap_files(idx, res.get("value", ""))
-            if idx.files:
-                log(f"잡플래닛 회사 목록을 준비합니다 (처음 한 번, 사이트맵 최대 {len(idx.files)}개 · 1분 안팎)")
+            results = fetch_many(driver, ORIGIN, [SITEMAP_URL], "text", gap=0, timeout=20)
+            set_sitemap_files(idx, results[0].get("value", "") if results else "")
+            if not idx.files:
+                log("잡플래닛 사이트맵 목록을 받지 못했습니다. 다음 조회 때 다시 시도합니다.")
+                return {n: idx.find(n) for n in names}
+            log(f"잡플래닛 회사 목록을 준비합니다 (처음 한 번, 사이트맵 최대 {len(idx.files)}개 · 1분 안팎)")
         while missing and not idx.complete and not stop():
             chunk = idx.files[idx.done:idx.done + SITEMAP_BATCH]
             results = fetch_many(driver, ORIGIN, chunk, "jp_sitemap", gap=0.5, timeout=40)
@@ -201,11 +207,16 @@ def read_ratings(driver, names: list[str], log=print, stop: Callable[[], bool] =
         if on_result:
             on_result(name, c)
 
+    if not names or stop():
+        return out
+    index = index or shared_index()
     ids = find_ids(driver, names, log=log, stop=stop, index=index)
+    if stop():
+        return out
     for name in names:
         hit = ids.get(name)
         if not hit:
-            done(name, to_company(name, None, None))
+            done(name, to_company(name, None, None) if index.complete else Company(name, rating_status="failed"))
         elif not hit[1]:
             done(name, to_company(name, hit[0], None, has_reviews=False))
     todo = [n for n in names if ids.get(n) and ids[n][1]]
@@ -217,5 +228,6 @@ def read_ratings(driver, names: list[str], log=print, stop: Callable[[], bool] =
                              gap=interval, timeout=15)
         for name, res in zip(chunk, results):
             done(name, to_company(name, ids[name][0], res.get("value") if "value" in res else None))
-        time.sleep(interval)
+        if i + batch < len(todo) and not stop():
+            time.sleep(interval)
     return out

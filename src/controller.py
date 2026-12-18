@@ -3,10 +3,10 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import quote
 
 import config
@@ -14,7 +14,7 @@ from commute import STATUS_TEXT, Locator, fill_drive, fill_straight
 from export import export_xlsx
 from filters import sort_jobs
 from kakao_api import KakaoClient
-from models import Geo, Job
+from models import Company, Geo, Job
 from pipeline import SCRAPERS, CollectSettings
 from storage import Storage
 
@@ -54,7 +54,7 @@ class Controller:
         self.saved: list[Job] = self.storage.load_saved()
         self.settings = self.load_settings()
         self.home: Optional[Geo] = None
-        self.ratings: dict = {}
+        self.ratings: dict[str, Company] = {}
         self.drive_done: dict = {}
 
     def load_settings(self) -> UiSettings:
@@ -70,11 +70,17 @@ class Controller:
             setattr(s, name, value)
         # 이전 버전 설정에는 없던 수집 사이트는 한 번 켜 준다
         known = self.storage.get_setting("known_sources")
+        changes = {}
         if self.storage.get_setting("sources") is not None:
             known = known if isinstance(known, list) else ["jobkorea", "saramin"]
-            s.sources += [x for x in SCRAPERS if x not in known and x not in s.sources]
+            added = [x for x in SCRAPERS if x not in known and x not in s.sources]
+            if added:
+                s.sources.extend(added)
+                changes["sources"] = s.sources
         if known != list(SCRAPERS):
-            self.storage.set_setting("known_sources", list(SCRAPERS))
+            changes["known_sources"] = list(SCRAPERS)
+        if changes:
+            self.storage.set_settings(changes)
         return s
 
     def save_settings(self, s: UiSettings) -> list[str]:
@@ -82,9 +88,9 @@ class Controller:
         errors = s.validate()
         if errors:
             return errors
-        for name in s.__dataclass_fields__:
-            self.storage.set_setting(name, getattr(s, name))
-        if s.home_address != self.settings.home_address:
+        moved = s.home_address != self.settings.home_address
+        self.storage.set_settings(asdict(s), clear_distances=moved)
+        if moved:
             self.home = None
             self.clear_commute()
         self.settings = s
@@ -92,59 +98,66 @@ class Controller:
 
     def accept_results(self, jobs: list[Job]) -> None:
         """새 수집 결과를 최신 공고로 받고, 저장 공고·평점·이번 실행의 자동차 시간을 이어 붙인다."""
-        self.latest = jobs
         fetched = {j.company: j.rating for j in jobs if j.company and j.rating}
-        for name, rating in fetched.items():
-            self.apply_rating(name, rating)
+        ratings = {name: self._resolve_rating(name, r) for name, r in fetched.items()}
         for job in jobs:
-            if job.rating is None and job.company in self.ratings:
-                job.rating = self.ratings[job.company]
+            job.rating = ratings.get(job.company) or self.ratings.get(job.company) or job.rating
             self._attach_drive(job)
-            self.storage.refresh_collected(job)
-        self.saved = self.storage.load_saved()
-        for saved in self.saved:
-            self._attach_drive(saved)
+        self.storage.refresh_jobs(jobs, ratings)
+        self.ratings.update(ratings)
+        self.latest = jobs
+        self._reload_saved()
 
     def _attach_drive(self, job: Job) -> None:
         """이번 실행에서 자동차 시간을 조회한 공고면 그 결과를 붙인다."""
         if job.key in self.drive_done:
-            geo, commute = self.drive_done[job.key]
+            address, location, geo, commute = self.drive_done[job.key]
+            if ((job.address and job.address != address)
+                    or (not job.address and job.location != location)
+                    or (job.geo and job.geo != geo)):
+                self.drive_done.pop(job.key)
+                return
             job.geo, job.commute = job.geo or geo, commute
 
     def set_record(self, job: Job, interested: bool, applied: bool, memo: str) -> bool:
         """저장 표시·지원 완료·메모를 바로 저장한다. 모두 비면 저장 취소. 저장됐는지를 돌려준다."""
-        job.interested, job.applied, job.memo = interested, applied, memo.strip()
-        saved = self.storage.save_user_record(job)
-        self._sync(job)
+        updated = replace(job, interested=interested, applied=applied, memo=memo.strip())
+        saved = self.storage.save_user_record(updated)
+        self._sync_records([job], [updated])
         return saved
 
     def save_jobs(self, jobs: list[Job]) -> int:
         """'저장' 버튼: 고른 공고를 저장한다. 이미 저장된 공고는 그대로 둔다. 새로 저장한 건수."""
-        new = [j for j in dict((j.key, j) for j in jobs).values() if not j.saved]
-        for job in new:
-            job.interested, job.memo = True, job.memo.strip()
-            self.storage.save_user_record(job)
+        new = [j for j in {j.key: j for j in jobs}.values() if not j.saved]
         if new:
-            self._sync(new[0])
-            for job in new[1:]:
-                self._sync_latest(job)
+            updated = [replace(j, interested=True, memo=j.memo.strip()) for j in new]
+            self.storage.save_records(updated)
+            self._sync_records(new, updated)
         return len(new)
 
     def unsave(self, job: Job) -> None:
-        self.storage.unsave(job.key)
-        job.interested, job.applied, job.memo, job.saved = False, False, "", False
-        self._sync(job)
+        self.unsave_jobs([job])
 
-    def _sync_latest(self, job: Job) -> None:
-        """최신 목록에 같은 공고가 따로 있으면 같은 기록을 보이게 한다."""
-        for other in self.latest:
-            if other.key == job.key and other is not job:
-                other.interested, other.applied, other.memo, other.saved = (
+    def unsave_jobs(self, jobs: list[Job]) -> None:
+        if not jobs:
+            return
+        self.storage.unsave_many(list(dict.fromkeys(j.key for j in jobs)))
+        for job in jobs:
+            job.interested, job.applied, job.memo, job.saved = False, False, "", False
+        self._sync_records(jobs, jobs)
+
+    def _sync_records(self, originals: list[Job], updated: list[Job]) -> None:
+        """DB 반영 후 원본과 최신 목록의 기록을 한 번에 맞춘다."""
+        changes = {j.key: j for j in updated}
+        for target in originals + self.latest:
+            job = changes.get(target.key)
+            if job is not None:
+                target.interested, target.applied, target.memo, target.saved = (
                     job.interested, job.applied, job.memo, job.saved)
+        self._reload_saved()
 
-    def _sync(self, job: Job) -> None:
-        """두 목록의 기록을 맞추고, 저장 목록에 이번 실행의 통근·평점을 붙인다."""
-        self._sync_latest(job)
+    def _reload_saved(self) -> None:
+        """저장 목록에 이번 실행의 통근·평점을 붙인다."""
         self.saved = self.storage.load_saved()
         live = {j.key: j for j in self.latest}
         for saved in self.saved:
@@ -164,7 +177,7 @@ class Controller:
             limit = self.settings.max_commute_min
             jobs = [j for j in jobs if not (j.commute and j.commute.drive_min is not None
                                             and j.commute.drive_min > limit)]
-        return sort_jobs(list(jobs), sort_key, now=now or datetime.now())
+        return sort_jobs(jobs, sort_key, now=now or datetime.now())
 
     def ensure_home(self) -> tuple[Optional[Geo], str]:
         """출발지 좌표 (처음 한 번만 찾는다). 못 찾으면 (None, 오류 문구)."""
@@ -201,20 +214,24 @@ class Controller:
         skipped = len(jobs) - len(todo)
         return (todo[:limit] if limit else todo), skipped
 
-    def fill_drive(self, jobs: list[Job]) -> str:
+    def fill_drive(self, jobs: list[Job], stop: Callable[[], bool] = lambda: False) -> str:
         """직선거리와 자동차 시간을 채우고 결과 문구를 돌려준다."""
         self.locator.reset()
         home, err = self.ensure_home()
         if not home:
             return err
-        fill_straight(jobs, home, self.locator)
-        stopped = fill_drive(jobs, home, self.client)
+        fill_straight(jobs, home, self.locator, stop)
+        stopped = fill_drive(jobs, home, self.client, stop)
         for job in jobs:
             if job.commute and not self.needs_drive(job):
-                self.drive_done[job.key] = (job.geo, job.commute)
+                self.drive_done[job.key] = (job.address, job.location, job.geo, job.commute)
+            elif job.commute:
+                self.drive_done.pop(job.key, None)
         ok = sum(1 for j in jobs if j.commute and j.commute.drive_min is not None)
         used = self.client.counter.used_today()
         msg = f"자동차 시간 {ok}/{len(jobs)}건 · 오늘 길찾기 사용 {used:,}/{self.client.counter.limit:,}건"
+        if stop():
+            msg += " · 사용자 요청으로 중지"
         if self.locator.blocked:
             msg += f" · 근무지 위치 찾기 중단({STATUS_TEXT.get(self.locator.blocked, self.locator.blocked)})"
         if stopped == "auth":
@@ -223,25 +240,33 @@ class Controller:
             msg += f" · {STATUS_TEXT.get(stopped, stopped)}로 남은 공고는 멈췄습니다"
         return msg
 
+    def sync_drive(self, jobs: list[Job]) -> None:
+        """조회가 끝나면 두 탭에 있는 같은 공고의 좌표와 시간을 맞춘다."""
+        results = {j.key: j for j in jobs}
+        for job in self.latest + self.saved:
+            result = results.get(job.key)
+            if result and result.commute:
+                job.geo, job.commute = result.geo, result.commute
+
     def rating_targets(self, jobs: list[Job], force: bool = False) -> list[str]:
         """평점을 조회할 회사명 (중복 없이). force=False면 이번 실행에서 조회한 회사는 건너뛴다."""
-        names = []
-        for j in jobs:
-            if not j.company or j.company in names:
-                continue
-            if not force and j.company in self.ratings:
-                continue
-            names.append(j.company)
-        return names
+        return list(dict.fromkeys(j.company for j in jobs
+                                  if j.company and (force or j.company not in self.ratings)))
 
-    def apply_rating(self, name: str, result) -> None:
-        """한 회사의 평점을 두 목록에 반영하고, 저장 공고의 회사면 DB에도 남긴다. 실패한 조회는 이전 평점을 지우지 않는다."""
+    def _resolve_rating(self, name: str, result: Company) -> Company:
+        """실패한 조회는 이전 평점을 지우지 않는다."""
+        if result.rating_status == "ok":
+            return result
         prev = self.ratings.get(name) or self.storage.company_rating(name)
-        if result.rating_status != "ok" and prev and prev.rating is not None:
-            prev.rating_status = result.rating_status
-            result = prev
-        self.ratings[name] = result
+        if prev and prev.rating is not None:
+            return replace(prev, rating_status=result.rating_status)
+        return result
+
+    def apply_rating(self, name: str, result: Company) -> None:
+        """한 회사의 평점을 두 목록에 반영하고, 저장 공고의 회사면 DB에도 남긴다."""
+        result = self._resolve_rating(name, result)
         self.storage.update_company_rating(name, result)
+        self.ratings[name] = result
         for j in self.latest + self.saved:
             if j.company == name:
                 j.rating = result

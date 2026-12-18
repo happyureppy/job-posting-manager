@@ -3,13 +3,14 @@
 잡코리아·사람인·인크루트·캐치 공개 채용공고를 자동으로 모아 중복을 정리하고, 잡플래닛 기업 평점과 카카오 API 통근 시간을 붙여
 한 화면에서 비교·저장·Excel 정리까지 하는 Windows 데스크톱 프로그램.
 
-- **v1.2** (현재): 인크루트·캐치 추가, 평점을 블라인드 → 잡플래닛으로 교체, 검색어 → 사이트 2단계 배분, 최소 수집 건수 20건, 수집 속도·계산량 개선
+- **v1.2.1** (현재) 일괄 저장·취소 속도 개선, 검색 누락 및 중지 처리 수정, 통근 정보 갱신과 Excel 내보내기 개선
+- **v1.2**: 인크루트·캐치 추가, 평점을 블라인드 → 잡플래닛으로 교체, 검색어 → 사이트 2단계 배분, 최소 수집 건수 20건, 수집 속도·계산량 개선
 - **v1.1**: exe 배포, Qt(PySide6) 화면, 지도로 지역 선택(시·도 → 시·군·구), 사용법 안내
 - **v1.0**: 업무자동화와 파이썬 기말과제 제출본 (`기말과제/job_manager` 폴더, GitHub `assignment-v1.0` 브랜치)
 
 ## exe로 실행하기
-1. `build_exe.bat`로 만든 `dist/JobManager.exe`를 원하는 곳에 두고 실행합니다 (지인에게는 이 파일 하나만 전달).
-2. 처음 실행할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다 (코드 서명이 없는 exe라서 뜨는 안내).
+1. [Windows용 JobManager.exe 다운로드](https://github.com/happyureppy/job-posting-manager/releases/latest/download/JobManager.exe) · [릴리스 내역](https://github.com/happyureppy/job-posting-manager/releases)
+2. 다운로드한 파일을 실행합니다. Python 설치는 필요 없습니다. 코드 서명이 없어 Windows에서 경고가 표시될 수 있습니다.
 3. 처음 켜면 사용법 팝업이 뜹니다. 설정에서 검색 조건을 정하고 최신 공고에서 `수집 시작`을 누르면 됩니다.
 
 - PC에 **Chrome**이 설치되어 있어야 하고, 첫 수집 때 Chrome 드라이버를 자동으로 받으므로 인터넷이 필요합니다.
@@ -22,6 +23,11 @@ python -m pip install -r src/requirements.txt
 python src/main.py
 ```
 Python으로 실행하면 키·기록은 `data/` 폴더에 저장됩니다 (최초 실행시 생성).
+
+### Git 업로드 전 확인
+- `test.bat`로 단위 테스트와 Qt 화면 점검을 실행합니다. 채용 사이트와 카카오 API는 테스트용 응답으로 확인합니다.
+- `git status --short`와 `git diff --cached --name-only`로 업로드할 파일을 확인합니다. API 키, DB와 백업본, 로그, Excel 파일, 화면 캡처에는 개인 정보가 들어갈 수 있습니다. 이미 Git이 추적하는 파일에는 `.gitignore`가 적용되지 않습니다.
+- 소스 수정 후 실행 파일도 배포하려면 `build_exe.bat`를 다시 실행합니다.
 
 ### 카카오 API 키 (통근 시간 계산용, 없으면 통근 계산만 꺼짐)
 1. https://developers.kakao.com 로그인 → 내 애플리케이션 → 애플리케이션 추가 (**앱은 하나만**: 무료 호출량은 처음 활성화한 앱에만 제공)
@@ -70,6 +76,8 @@ Python으로 실행하면 키·기록은 `data/` 폴더에 저장됩니다 (최�
 | `build_exe.bat` | 라이브러리 설치 → `dist/JobManager.exe` 만들기 → exe 점검(Chrome을 창 없이 실행까지) |
 
 ## 수집 원칙
+- 모든 검색 요청이 실패하거나 첫 결과를 받기 전에 중지하면 이전 목록을 유지합니다. 일부 검색만 실패하면 받은 공고와 실패 건수를 함께 표시합니다.
+- 수집·평점 조회·통근 조회는 한 번에 하나씩 진행합니다. 작업 중에는 설정 변경이 잠기며, 최신 공고의 중지 버튼을 누르면 진행 중인 요청 묶음이 끝난 뒤 멈춥니다.
 - robots.txt(일반 User-agent)에서 허용된 경로만 사용한다.
   - 잡코리아 `/Search/`, `/Recruit/GI_Read/` · 사람인 `/zf_user/search/`, `/zf_user/jobs/view`(상세), `/zf_user/jobs/relay/view`(화면 링크)
   - 인크루트 `search.incruit.com/list/search.asp`, `job.incruit.com/jobdb_info/jobpost.asp`

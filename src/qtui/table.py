@@ -67,17 +67,24 @@ class JobTableModel(QAbstractTableModel):
         return f
 
     def text(self, job: Job, column: int) -> str:
-        name = COLUMNS[column][0]
-        return {
-            "mark": "",
-            "dday": job.d_day_label(self.now),
-            "deadline": job.deadline_label(),
-            "company": job.company,
-            "title": job.title,
-            "location": job.location or "확인 필요",
-            "rating": rating_text(job),
-            "commute": commute_text(job.commute),
-        }[name]
+        """Qt가 요청한 칸만 계산한다."""
+        match COLUMNS[column][0]:
+            case "dday":
+                return job.d_day_label(self.now)
+            case "deadline":
+                return job.deadline_label()
+            case "company":
+                return job.company
+            case "title":
+                return job.title
+            case "location":
+                return job.location or "확인 필요"
+            case "rating":
+                return rating_text(job)
+            case "commute":
+                return commute_text(job.commute)
+            case _:
+                return ""
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():

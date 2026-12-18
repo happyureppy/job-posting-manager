@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Callable, Optional
 
 import config
 from errlog import is_dead_session, log_exception, short
-from filters import absorb, apply_filters, merge_cross_site, passes, posting_key, same_posting, sort_jobs
+from filters import PostingIndex, apply_filters, merge_cross_site, passes, sort_jobs
 from models import SITE_NAMES, Company, Job
 
 Log = Callable[[str], None]
@@ -39,9 +40,9 @@ class CollectSettings:
 
     def validate(self) -> list[str]:
         errors = []
-        if not [k for k in self.keywords if k.strip()]:
+        if not any(k.strip() for k in self.keywords):
             errors.append("검색어를 하나 이상 입력하세요.")
-        if not [s for s in self.sources if s in SCRAPERS]:
+        if not any(s in SCRAPERS for s in self.sources):
             errors.append("수집할 사이트를 하나 이상 고르세요.")
         low, high = config.TARGET_COUNT_MIN, config.TARGET_COUNT_MAX
         if not low <= int(self.target_count) <= high:
@@ -59,6 +60,18 @@ class CollectResult:
     raw_count: int
     statuses: dict
     seconds: dict
+    stopped: bool = False
+
+    @property
+    def search_errors(self) -> int:
+        return sum(status in ("error", "timeout") for key, status in self.statuses.items() if ":" in key)
+
+    @property
+    def failed(self) -> bool:
+        """일부 결과가 있으면 보여 주고, 전부 실패한 경우에는 직전 목록을 유지한다."""
+        return not self.jobs and ("중단" in self.statuses or (
+            self.raw_count == 0 and self.search_errors > 0
+            and self.search_errors == sum(":" in key for key in self.statuses)))
 
 
 def keyword_label(keywords: list[str]) -> str:
@@ -120,8 +133,10 @@ def nested_quotas(target: int, groups: list, counts: dict, exhausted: set, final
     """
     if not groups:
         return {}
-    keywords = list(dict.fromkeys(g[1] for g in groups))
-    members = {k: [g for g in groups if g[1] == k] for k in keywords}
+    members: dict = {}
+    for group in groups:
+        members.setdefault(group[1], []).append(group)
+    keywords = list(members)
     kw_counts = {k: sum(counts.get(g, 0) for g in members[k]) for k in keywords}
     if final:
         kw_quota = final_quotas(target, keywords, kw_counts)
@@ -144,7 +159,7 @@ class _Pool:
     def __init__(self, settings: "CollectSettings", today: date):
         self.today, self.regions, self.career = today, list(settings.regions), settings.career
         self.by_key: dict = {}
-        self.by_posting: dict = {}
+        self.by_posting = PostingIndex()
         self.accepted: list[Job] = []
         self.merged = 0
 
@@ -157,13 +172,11 @@ class _Pool:
             self.by_key[job.key] = job
             if not passes(job, self.today, self.regions, self.career):
                 continue
-            pk = posting_key(job)
-            other = self.by_posting.get(pk) if all(pk) else None
-            if other is not None and same_posting(other, job):
-                absorb(other, job)
+            other = self.by_posting.add(job)
+            if other is not job:
+                self.by_key[job.key] = other
                 self.merged += 1
                 continue
-            self.by_posting.setdefault(pk, job)
             self.accepted.append(job)
 
     def jobs(self) -> list[Job]:
@@ -236,45 +249,44 @@ def _search(settings: CollectSettings, browser: _Browser, today: date, log: Log,
     """
     target = int(settings.target_count)
     keywords = list(dict.fromkeys(k.strip() for k in settings.keywords if k.strip()))
-    sources = [s for s in settings.sources if s in SCRAPERS]
+    sources = list(dict.fromkeys(s for s in settings.sources if s in SCRAPERS))
     groups = [(s, kw) for kw in keywords for s in sources]
     first_kw = keywords[0] if keywords else ""
+    keyword_set = set(keywords)
 
     def group_of(job: Job) -> tuple[str, str]:
-        kw = next((k for k in job.keywords if k in keywords), first_kw)
+        kw = next((k for k in job.keywords if k in keyword_set), first_kw)
         return job.source, kw
-
-    def tally(jobs: list[Job]) -> dict:
-        counts = {g: 0 for g in groups}
-        for job in jobs:
-            g = group_of(job)
-            if g in counts:
-                counts[g] += 1
-        return counts
 
     def label(g) -> str:
         return f"{SITE_NAMES[g[0]]}·{g[1]}"
 
     pool = _Pool(settings, today)
     pacer = _Pacer(config.REQUEST_INTERVAL_SEC)
-    active = list(groups)
+    next_page = dict.fromkeys(groups, 1)
     exhausted: set = set()
     seen: dict[tuple[str, str], set] = {}
-    counts = tally([])
+    counts = Counter()
     quota = nested_quotas(target, groups, counts, exhausted)
     log("검색어·사이트별 몫: " + ", ".join(f"{label(g)} {quota[g]}건" for g in groups)
         + " (번갈아 요청, 모자란 몫은 같은 검색어의 다른 사이트가 먼저 채움)")
 
-    page = 1
-    while active and page <= settings.max_pages and not stop():
-        for g in list(active):
+    # 몫을 채워 기다린 묶음도 재배분 후에는 마지막으로 읽은 페이지부터 이어 간다.
+    while settings.max_pages > 0 and not stop():
+        pending = [g for g in groups if g not in exhausted and counts[g] < quota[g]]
+        if not pending:
+            break
+        for g in pending:
             if stop():
                 break
             if counts[g] >= quota[g]:
                 continue
+            page = next_page[g]
             source, kw = g
             mod = _module(source)
             pacer.wait(source)
+            if stop():
+                break
             found, status = browser.run(
                 f"{source} 검색 '{kw}' {page}페이지",
                 lambda d, mod=mod, kw=kw, page=page: mod.search(
@@ -288,20 +300,18 @@ def _search(settings: CollectSettings, browser: _Browser, today: date, log: Log,
             got_before |= new_keys
             statuses[f"{source}:{kw}"] = status
             raw.extend(found)
+            before = len(pool.accepted)
             pool.add(found)
-            if status != "ok":
-                active.remove(g)
+            counts.update(group_of(job) for job in pool.accepted[before:])
+            next_page[g] += 1
+            if status != "ok" or page >= settings.max_pages:
                 exhausted.add(g)
-            counts = tally(pool.accepted)
-            quota = nested_quotas(target, groups, counts, exhausted)
+                quota = nested_quotas(target, groups, counts, exhausted)
             got = sum(min(counts[x], quota[x]) for x in groups)
             per_site = ", ".join(
                 f"{SITE_NAMES[s]} {sum(min(counts[x], quota[x]) for x in groups if x[0] == s)}"
                 f"/{sum(quota[x] for x in groups if x[0] == s)}" for s in sources)
             log(f"[{label(g)}] {page}페이지 {len(found)}건 → 조건에 맞는 공고 {got}/{target} ({per_site})")
-        if all(counts[x] >= quota[x] or x in exhausted for x in groups):
-            break
-        page += 1
 
     # 페이지 상한이나 중지로 끝났어도 남는 묶음의 공고로 모자란 묶음의 몫을 채운다
     jobs = pick_fair(pool.jobs(), target, nested_quotas(target, groups, counts, exhausted, final=True),
@@ -332,7 +342,10 @@ def _fill_details(settings: CollectSettings, jobs: list[Job], browser: _Browser,
             break
         mine = [j for j in jobs if j.source == source]
         mod = _module(source)
-        ok += browser.run(f"{source} 상세 {len(mine)}건", lambda d, mod=mod, mine=mine: mod.fill_details(d, mine), 0)
+        ok += browser.run(f"{source} 상세 {len(mine)}건",
+                          lambda d, mod=mod, mine=mine: mod.fill_details(d, mine, stop=stop), 0)
+        if stop():
+            break
         done += len(mine)
         log(f"상세 확인 {done}/{total} ({SITE_NAMES[source]} {len(mine)}건)")
     jobs = settings.filter(jobs, today)
@@ -354,8 +367,9 @@ def _read_ratings(settings: CollectSettings, jobs: list[Job], browser: _Browser,
     ratings = browser.run(
         "잡플래닛 평점",
         lambda d: jobplanet.read_ratings(d, names, log=log, stop=stop, interval=config.RATING_INTERVAL_SEC), {})
+    stopped = stop()
     for job in jobs:
-        if job.company:
+        if job.company and (not stopped or job.company in ratings):
             job.rating = ratings.get(job.company) or Company(job.company, rating_status="failed")
     ok = sum(1 for r in ratings.values() if r.rating_status == "ok")
     no_match = sum(1 for r in ratings.values() if r.rating_status == "no_match")
@@ -385,7 +399,7 @@ def collect(settings: CollectSettings, today: Optional[date] = None, log: Log = 
         jobs = _fill_details(settings, jobs, browser, today, log, stop)
         seconds["detail"] = round(time.perf_counter() - started, 1)
 
-        if settings.with_rating:
+        if settings.with_rating and not stop():
             started = time.perf_counter()
             _read_ratings(settings, jobs, browser, log, stop)
             seconds["rating"] = round(time.perf_counter() - started, 1)
@@ -393,10 +407,10 @@ def collect(settings: CollectSettings, today: Optional[date] = None, log: Log = 
         path = log_exception("수집 중단", e)
         log(f"수집을 중단했습니다: {short(e)} (자세한 내용: {path.name}). 그때까지 모은 공고를 보여줍니다.")
         if not jobs and raw:
-            jobs = settings.filter(raw, today)
+            jobs = merge_cross_site(settings.filter(raw, today))[:settings.target_count]
         statuses["중단"] = short(e)
     finally:
         browser.quit()
     for job in jobs:
         job.field_name = keyword_label(job.keywords)
-    return CollectResult(jobs=jobs, raw_count=len(raw), statuses=statuses, seconds=seconds)
+    return CollectResult(jobs=jobs, raw_count=len(raw), statuses=statuses, seconds=seconds, stopped=stop())

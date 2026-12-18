@@ -103,9 +103,10 @@ def search(driver, keyword: str, field_name: str, today: date, timeout: float = 
                             per_page=PER_PAGE, keyword=keyword, page=start, timeout=timeout, log=log)
 
 
-def fill_details(driver, jobs: list[Job], interval: float = 0.4, timeout: float = 15) -> int:
+def fill_details(driver, jobs: list[Job], interval: float = 0.4, timeout: float = 15,
+                 *, stop=lambda: False) -> int:
     """여러 공고의 상세를 한 번에 채운다. 성공한 건수."""
     from scraper.common import run_fetch_details
     return run_fetch_details(driver, jobs, origin=DETAIL_ORIGIN, url_of=lambda j: j.url, kind="ld",
                              apply=lambda job, ld: apply_detail(job, parse_detail(ld)),
-                             gap=interval, timeout=timeout)
+                             gap=interval, timeout=timeout, stop=stop)

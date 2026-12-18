@@ -344,7 +344,7 @@ class ListPage(QWidget):
                 self.win.status("화면의 공고는 모두 조회했습니다. 다시 조회하려면 공고를 선택하세요.")
                 return
             note = f" (이미 조회한 {skipped}건은 건너뜀)" if skipped else ""
-        self.win.run_bg(lambda: self.win.ctrl.fill_drive(jobs) + note, f"직선거리·자동차 시간 {len(jobs)}건 조회 중…")
+        self.win.start_commute(jobs, note)
 
     def ratings(self):
         """체크한 공고(없으면 화면 전체) 회사의 평점을 다시 조회한다."""
@@ -450,8 +450,7 @@ class SavedPage(ListPage):
             return
         if not dialogs.ask(self, "저장 취소", f"{len(jobs)}건의 저장을 취소할까요?\n지원 완료·메모 기록도 함께 지워집니다."):
             return
-        for job in jobs:
-            self.win.ctrl.unsave(job)
+        self.win.ctrl.unsave_jobs(jobs)
         self.model.clear_checks()
         self.win.refresh()
         self.win.status(f"{len(jobs)}건의 저장을 취소했습니다.")
@@ -730,12 +729,14 @@ class SettingsPage(QWidget):
 
     def save(self, notify: bool = True) -> bool:
         """설정 저장. '설정 저장' 버튼이면 완료를 알리고, 수집 시작 때는 조용히 저장한다."""
-        if not self.save_key():
-            return False
-        errors = self.win.ctrl.save_settings(self.current())
+        settings = self.current()
+        errors = settings.validate()
         if errors:
             dialogs.warn(self, "설정", "\n".join(errors))
             return False
+        if not self.save_key():
+            return False
+        self.win.ctrl.save_settings(settings)
         self._baseline = self._snapshot()
         self.win.status("설정을 저장했습니다.")
         if notify:

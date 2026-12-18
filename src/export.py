@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -62,17 +63,23 @@ def export_xlsx(jobs: Iterable[Job], path: Path | str, today: date | None = None
         header.alignment = Alignment(horizontal="center", vertical="center")
     ws.freeze_panes = "A2"
 
-    for job in jobs:
-        ws.append([make(job, now) for _, _, make in COLUMNS])
-        row = ws.max_row
-        link = ws.cell(row=row, column=LINK_COL)
-        link.hyperlink, link.style = job.url, "Hyperlink"
-        ws.cell(row=row, column=MEMO_COL).alignment = Alignment(wrap_text=True, vertical="top")
+    for row, job in enumerate(jobs, start=2):
         font = APPLIED_FONT if job.applied else (EXPIRED_FONT if job.is_expired(now) else None)
-        if font is not None:
-            for col in range(1, len(COLUMNS) + 1):
-                if col != LINK_COL:
-                    ws.cell(row=row, column=col).font = font
+        for col, (_, _, make) in enumerate(COLUMNS, start=1):
+            value = make(job, now)
+            cell = ws.cell(row=row, column=col)
+            if isinstance(value, str):
+                # 공고명이나 메모가 '='로 시작해도 수식으로 실행하지 않는다.
+                cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)
+                cell.data_type = "s"
+            else:
+                cell.value = value
+            if font is not None and col != LINK_COL:
+                cell.font = font
+        link = ws.cell(row=row, column=LINK_COL)
+        if job.url.startswith(("https://", "http://")):
+            link.hyperlink, link.style = job.url, "Hyperlink"
+        ws.cell(row=row, column=MEMO_COL).alignment = Alignment(wrap_text=True, vertical="top")
 
     ws.auto_filter.ref = ws.dimensions
     path = Path(path)

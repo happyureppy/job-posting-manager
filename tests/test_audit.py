@@ -49,6 +49,22 @@ class CollectTest(unittest.TestCase):
         r = pipeline.collect(s, today=TODAY, log=lambda m: None)
         self.assertEqual(len(r.jobs), 25)
 
+    def test_quota_reassigned_resumes_at_next_unread_page(self):
+        calls = []
+
+        def search(d, kw, *args, start=1, **kwargs):
+            calls.append(start)
+            return make_jobs("jobkorea", 10, start * 100), "ok"
+
+        jobkorea.search = search
+        saramin.search = lambda d, kw, *a, start=1, **k: (
+            make_jobs("saramin", 2, start * 100), "ok" if start == 1 else "last")
+        settings = pipeline.CollectSettings(keywords=["개발"], sources=["jobkorea", "saramin"],
+                                            target_count=20, max_pages=2)
+        result = pipeline.collect(settings, today=TODAY, log=lambda _: None)
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(len(result.jobs), 20)
+
     def test_same_page_again_stops_keyword(self):
         calls = []
 
@@ -62,6 +78,19 @@ class CollectTest(unittest.TestCase):
 
 
 class ScraperTest(unittest.TestCase):
+    def test_keywords_follow_merged_job_and_correct_deadline(self):
+        pool = pipeline._Pool(pipeline.CollectSettings(), TODAY)
+        a, b = make_jobs("jobkorea", 2)
+        b.company, b.title = a.company, a.title
+        b.deadline += timedelta(days=1)
+        c, d = make_jobs("saramin", 1)[0], make_jobs("saramin", 1)[0]
+        for item, kw in ((c, "개발"), (d, "펌웨어")):
+            item.company, item.title, item.deadline, item.keywords = b.company, b.title, b.deadline, [kw]
+        pool.add([a, b, c, d])
+        self.assertEqual(pool.accepted, [a, b])
+        self.assertEqual(b.keywords, ["개발", "펌웨어"])
+        self.assertEqual(b.also_on, {"saramin": c.url})
+
     def test_rating_search_page_keeps_slash_in_name(self):
         self.assertNotIn("/A/B", jobplanet.search_page("A/B"))
 
@@ -116,10 +145,6 @@ class PollTest(unittest.TestCase):
         self.assertIn("self._handle(kind, payload)", body)
         self.assertIn("except Exception", body)
         self.assertIn("self.set_busy(False)", body)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class KeywordFairTest(CollectTest):
@@ -224,3 +249,12 @@ class TransitRepeatTest(unittest.TestCase):
         self.press()
         self.assertEqual(self.c.save_settings(UiSettings(keywords=["임베디드"], home_address="강남역")), [])
         self.assertEqual(self.press(), (10, 0))
+
+    def test_stop_during_routing(self):
+        self.c.fill_drive(self.jobs, stop=lambda: len(self.calls) >= 2)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.c.drive_targets(self.jobs)[1], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Iterable, Optional
 
 from dateutil.relativedelta import relativedelta
@@ -42,32 +43,46 @@ def posting_key(job: Job) -> tuple[str, str]:
 def same_posting(kept: Job, job: Job) -> bool:
     """다른 사이트의 같은 공고인지: 마감일이 같거나 한쪽이 불명이어야 한다."""
     return (kept.source != job.source and job.source not in kept.also_on
+            and kept.source not in job.also_on and kept.also_on.keys().isdisjoint(job.also_on)
             and (kept.deadline is None or job.deadline is None or kept.deadline == job.deadline))
 
 
 def absorb(kept: Job, job: Job) -> None:
     """같은 공고로 본 job의 링크·검색어·주소·마감 시각을 kept에 보탠다."""
     kept.also_on[job.source] = job.url
+    kept.also_on.update(job.also_on)
     kept.keywords += [kw for kw in job.keywords if kw not in kept.keywords]
     if not kept.address and job.address:
         kept.address, kept.geo = job.address, job.geo or kept.geo
-    if not kept.deadline_time and job.deadline_time and kept.deadline == job.deadline:
+    if kept.deadline is None and job.deadline is not None:
+        kept.deadline, kept.deadline_raw, kept.deadline_time = job.deadline, job.deadline_raw, job.deadline_time
+    elif not kept.deadline_time and job.deadline_time and kept.deadline == job.deadline:
         kept.deadline_time = job.deadline_time
+
+
+class PostingIndex:
+    """회사명·공고명이 같아도 마감일이나 출처가 다르면 별도 후보로 둔다."""
+    def __init__(self):
+        self.candidates: dict[tuple[str, str], list[Job]] = {}
+
+    def add(self, job: Job) -> Job:
+        """공고를 합친 경우 기존 대표 공고를, 아니면 입력 공고를 반환한다."""
+        key = posting_key(job)
+        if not all(key):
+            return job
+        candidates = self.candidates.setdefault(key, [])
+        for other in candidates:
+            if same_posting(other, job):
+                absorb(other, job)
+                return other
+        candidates.append(job)
+        return job
 
 
 def merge_cross_site(jobs: Iterable[Job]) -> list[Job]:
     """여러 사이트에 같이 올라온 공고를 먼저 나온 공고 하나로 합친다."""
-    kept: list[Job] = []
-    index: dict[tuple[str, str], Job] = {}
-    for job in jobs:
-        key = posting_key(job)
-        other = index.get(key) if all(key) else None
-        if other is None or not same_posting(other, job):
-            index.setdefault(key, job)
-            kept.append(job)
-            continue
-        absorb(other, job)
-    return kept
+    index = PostingIndex()
+    return [job for job in jobs if index.add(job) is job]
 
 
 def parse_deadline(raw: str, today: date) -> Optional[date]:
@@ -117,6 +132,7 @@ def _safe_date(year: int, month: int, day: int) -> Optional[date]:
         return None
 
 
+@lru_cache(maxsize=8)
 def window_end(today: date) -> date:
     """실행일부터 달력 기준 6개월 뒤 (월말을 맞춘다)."""
     return today + relativedelta(months=6)
@@ -238,6 +254,8 @@ def sort_jobs(jobs: list[Job], key: str = "deadline", now: Optional[datetime] = 
     ordered = sorted(jobs, key=sort_key)
     if now is None:
         return ordered
-    live = [j for j in ordered if not j.is_expired(now)]
-    expired = sorted((j for j in ordered if j.is_expired(now)), key=lambda j: j.deadline, reverse=True)
+    live, expired = [], []
+    for job in ordered:
+        (expired if job.is_expired(now) else live).append(job)
+    expired.sort(key=lambda j: j.deadline, reverse=True)
     return live + expired

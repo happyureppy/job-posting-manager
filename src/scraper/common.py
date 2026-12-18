@@ -12,6 +12,21 @@ from typing import Callable
 from errlog import is_dead_session, log_exception, short
 from models import Job
 
+
+def _parse_cards(raw, parse, label: str, log) -> list[Job]:
+    """잘못된 카드 하나 때문에 같은 페이지의 유효한 공고까지 버리지 않는다."""
+    jobs = []
+    for item in raw:
+        try:
+            job = parse(item)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            log(f"{label} 공고 한 건 건너뜀 ({short(exc)})")
+            continue
+        if job is not None:
+            jobs.append(job)
+    return jobs
+
+
 def run_search(driver, *, site: str, url: str, ready_selector: str, card_js: str,
                parse: Callable[[dict], Job | None], per_page: int, keyword: str, page: int,
                timeout: float, log=print) -> tuple[list[Job], str]:
@@ -36,7 +51,9 @@ def run_search(driver, *, site: str, url: str, ready_selector: str, card_js: str
         log_exception(f"{site} 검색 '{keyword}' {page}페이지", e)
         log(f"[{site}·{keyword}] {page}페이지 오류({short(e)}) → 다음 검색어로")
         return [], "error"
-    jobs = [j for j in (parse(r) for r in raw) if j]
+    jobs = _parse_cards(raw, parse, site, log)
+    if raw and not jobs:
+        return [], "error"
     return jobs, ("last" if len(raw) < per_page else "ok")
 
 
@@ -174,7 +191,8 @@ def run_fetch_search(driver, *, site: str, origin: str, url: str, kind: str, par
     """검색 결과 한 페이지를 fetch로 받아 Job 목록으로. 상태: ok | last | timeout | error"""
     WebDriverException = _driver_error()
     try:
-        res = fetch_many(driver, origin, [url], kind, gap=0, timeout=timeout)[0]
+        results = fetch_many(driver, origin, [url], kind, gap=0, timeout=timeout)
+        res = results[0] if results else {"error": "빈 응답"}
     except WebDriverException as e:
         if is_dead_session(e):
             raise
@@ -187,18 +205,22 @@ def run_fetch_search(driver, *, site: str, origin: str, url: str, kind: str, par
         log(f"[{site}·{keyword}] {page}페이지를 받지 못했습니다({reason[:60]}) → 다음 검색어로")
         return [], status
     raw = items(res["value"]) or []
-    jobs = [j for j in (parse(r) for r in raw) if j]
+    jobs = _parse_cards(raw, parse, site, log)
+    if raw and not jobs:
+        return [], "error"
     last = len(raw) < per_page or (is_last is not None and is_last(res["value"], page))
     return jobs, ("last" if last else "ok")
 
 
 def run_fetch_details(driver, jobs: list[Job], *, origin: str, url_of: Callable[[Job], str], kind: str,
                       apply: Callable[[Job, object], bool], gap: float, timeout: float,
-                      batch: int = 10) -> int:
+                      batch: int = 10, stop: Callable[[], bool] = lambda: False) -> int:
     """상세를 batch건씩 묶어 받고 apply(job, 값)로 반영한다. 반영에 성공한 건수."""
     WebDriverException = _driver_error()
     ok = 0
     for i in range(0, len(jobs), batch):
+        if stop():
+            break
         chunk = jobs[i:i + batch]
         try:
             results = fetch_many(driver, origin, [url_of(j) for j in chunk], kind, gap=gap, timeout=timeout)
@@ -213,5 +235,6 @@ def run_fetch_details(driver, jobs: list[Job], *, origin: str, url_of: Callable[
                     ok += bool(apply(job, res["value"]))
                 except Exception as e:
                     log_exception(f"상세 반영 {job.url}", e)
-        time.sleep(gap)
+        if i + batch < len(jobs) and not stop():
+            time.sleep(gap)
     return ok

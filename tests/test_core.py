@@ -340,6 +340,15 @@ class StorageTest(unittest.TestCase):
 
 
 class ExportAndBlindTest(unittest.TestCase):
+    def test_export_untrusted_text(self):
+        from openpyxl import load_workbook
+        item = job(1, title="=1+2", memo="=메모\x01", url="file:///example")
+        with tempfile.TemporaryDirectory() as d:
+            ws = load_workbook(export_xlsx([item], Path(d) / "jobs.xlsx")).active
+            self.assertEqual((ws["B2"].value, ws["B2"].data_type), ("=1+2", "s"))
+            self.assertEqual((ws["N2"].value, ws["N2"].data_type), ("=메모", "s"))
+            self.assertIsNone(ws["P2"].hyperlink)
+
     def test_export_expired_gray(self):
         from datetime import datetime
         from openpyxl import load_workbook

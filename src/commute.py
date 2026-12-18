@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from kakao_api import ApiError, KakaoClient, RouteProvider
 from models import Commute, Geo, Job
@@ -114,9 +114,12 @@ class Locator:
         return Geo(*xy, "address") if xy else None
 
 
-def fill_straight(jobs: Iterable[Job], home: Geo, locator: Locator) -> None:
+def fill_straight(jobs: Iterable[Job], home: Geo, locator: Locator,
+                  stop: Callable[[], bool] = lambda: False) -> None:
     """공고들의 근무지 좌표와 직선거리를 채운다 (길찾기 API는 쓰지 않음)."""
     for job in jobs:
+        if stop():
+            break
         if job.geo is None:
             job.geo, status = locator.locate(job)
         else:
@@ -130,13 +133,16 @@ def fill_straight(jobs: Iterable[Job], home: Geo, locator: Locator) -> None:
         job.commute = commute
 
 
-def fill_drive(jobs: Iterable[Job], home: Geo, provider: RouteProvider) -> Optional[str]:
+def fill_drive(jobs: Iterable[Job], home: Geo, provider: RouteProvider,
+               stop: Callable[[], bool] = lambda: False) -> Optional[str]:
     """공고들의 자동차 소요시간(지금 출발 기준)을 채운다. 결과는 저장하지 않는다.
     키 없음·권한·한도 문제가 나거나 연달아 실패하면 남은 공고는 부르지 않고 그 상태를 돌려준다.
     """
     stopped: Optional[str] = None
     failures = 0
     for job in jobs:
+        if stop():
+            break
         commute = job.commute or Commute()
         job.commute = commute
         if not job.geo:
@@ -144,6 +150,7 @@ def fill_drive(jobs: Iterable[Job], home: Geo, provider: RouteProvider) -> Optio
                 commute.status = "no_address"
             continue
         if stopped:
+            commute.drive_min = None
             commute.status = stopped
             continue
         minutes, status = provider.drive_minutes((home.lat, home.lng), (job.geo.lat, job.geo.lng))

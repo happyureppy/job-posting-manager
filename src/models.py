@@ -108,7 +108,6 @@ class Job:
         at = self.deadline_at()
         return at is not None and now > at
 
-
     def d_day_label(self, now: datetime) -> str:
         """'D-3', 'D-day', 마감이 지났으면 'D+3'. 마감일이 없으면 빈 값."""
         if not self.deadline:

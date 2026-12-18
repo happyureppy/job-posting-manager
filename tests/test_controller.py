@@ -1,4 +1,5 @@
 """화면 뒤의 동작 규칙(Controller): 설정, 저장, 통근, 평점."""
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -153,6 +154,58 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.c.save_jobs([]), 0)
         self.c.unsave(a)
         self.assertEqual(len(self.c.saved), 2)
+
+    def test_bulk_actions_commit_once_each(self):
+        jobs = [job(i) for i in range(1, 21)]
+        self.c.accept_results(jobs)
+        statements = []
+        self.c.storage.conn.set_trace_callback(statements.append)
+        self.c.save_jobs(jobs)
+        self.assertEqual(statements.count("COMMIT"), 1)
+        statements.clear()
+        self.c.accept_results([job(i) for i in range(1, 21)])
+        self.assertEqual(statements.count("COMMIT"), 1)
+        self.assertTrue(all(j.saved for j in self.c.latest))
+        statements.clear()
+        self.c.unsave_jobs(self.c.saved)
+        self.assertEqual(statements.count("COMMIT"), 1)
+        self.assertFalse(any(j.saved for j in self.c.latest))
+        self.assertEqual(self.c.saved, [])
+
+    def test_batch_failure_leaves_database_and_tabs_unchanged(self):
+        jobs = [job(1), job(2)]
+        self.c.accept_results(jobs)
+        conn = self.c.storage.conn
+        conn.execute("CREATE TRIGGER refuse BEFORE INSERT ON saved_jobs WHEN NEW.job_id='2' "
+                     "BEGIN SELECT RAISE(ABORT, 'test'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.c.save_jobs(jobs)
+        self.assertFalse(conn.in_transaction)
+        self.assertFalse(any(j.saved or j.interested for j in jobs))
+        self.assertEqual(self.c.storage.load_saved(), [])
+        self.assertEqual(conn.execute("SELECT count(*) FROM companies").fetchone()[0], 0)
+
+    def test_changing_origin_clears_saved_distances_on_restart(self):
+        self.c.save_settings(UiSettings(keywords=["개발"], home_address="서울역"))
+        self.c.save_jobs([job(1, commute=Commute(10, 20, "ok"))])
+        self.assertEqual(self.c.saved[0].commute.straight_km, 10)
+        self.c.save_settings(UiSettings(keywords=["개발"], home_address="강남역"))
+        again = Controller(self.c.storage, self.c.client)
+        self.assertIsNone(again.saved[0].commute)
+
+    def test_manual_commute_syncs_both_tabs(self):
+        j = job(1)
+        self.c.accept_results([j])
+        self.c.save_jobs([j])
+        self.c.saved[0].commute = Commute(10, 20, "ok")
+        self.c.sync_drive(self.c.saved)
+        self.assertEqual(j.commute.drive_min, 20)
+
+    def test_moved_workplace_invalidates_saved_distance(self):
+        self.c.save_jobs([job(1, address="서울역", commute=Commute(10, 20, "ok"))])
+        self.c.accept_results([job(1, address="강남역")])
+        self.assertIsNone(self.c.saved[0].commute)
+        self.assertEqual(self.c.saved[0].address, "강남역")
 
     def test_ratings_collected_with_jobs(self):
         from models import Company

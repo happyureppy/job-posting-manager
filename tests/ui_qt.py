@@ -214,16 +214,19 @@ def main() -> int:
 
     print("[통근 조회는 체크한 공고만]")
     asked = []
-    real_fill, real_bg = win.ctrl.fill_drive, win.run_bg
-    win.ctrl.fill_drive = lambda jobs: asked.append([j.key for j in jobs]) or "ok"
-    win.run_bg = lambda fn, text: fn()
+    real_fill = win.ctrl.fill_drive
+    win.ctrl.fill_drive = lambda jobs, **kwargs: asked.append([j.key for j in jobs]) or "ok"
     page.table.selectRow(3)
     page.model.setData(page.model.index(1, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
     page.model.setData(page.model.index(2, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
     page.commute()
+    for _ in range(100):
+        pump(0.05)
+        if not win.busy:
+            break
     check(asked and asked[-1] == [page.model.jobs[1].key, page.model.jobs[2].key],
           "통근 조회는 왼쪽에 체크한 공고만 (파랗게 고른 줄 제외)")
-    win.ctrl.fill_drive, win.run_bg = real_fill, real_bg
+    win.ctrl.fill_drive = real_fill
     page.model.clear_checks()
     shot(win, "01b_latest_save")
 
@@ -476,6 +479,19 @@ def main() -> int:
             break
     check(not win.busy and win.latest.model.rowCount() == 3, "수집이 끝나면 결과 3건 표시")
     check("가짜 수집 1페이지" in win.latest.log.toPlainText(), "작업 스레드의 로그가 화면에 표시")
+
+    win._handle("collected", CollectResult([], 0, {"jobkorea:개발": "timeout", "catch:개발": "error"}, {}))
+    check(win.latest.model.rowCount() == 3 and "수집 실패" in win.statusBar().currentMessage(),
+          "모든 검색 실패 시 이전 목록 유지")
+    win._handle("collected", CollectResult([], 0, {}, {}, stopped=True))
+    check(win.latest.model.rowCount() == 3 and "중지" in win.statusBar().currentMessage(),
+          "첫 결과가 오기 전에 중지하면 이전 목록 유지")
+    win._handle("collected", CollectResult([], 0, {"jobkorea:개발": "last"}, {}))
+    check(win.latest.model.rowCount() == 0 and "완료" in win.statusBar().currentMessage(),
+          "검색이 정상적으로 끝나고 공고가 없으면 빈 목록 표시")
+    win._handle("collected", CollectResult(fresh, 3, {"jobkorea:개발": "ok", "catch:개발": "timeout"}, {}))
+    check(win.latest.model.rowCount() == 3 and "일부 검색 실패" in win.statusBar().currentMessage(),
+          "일부 사이트 오류가 나면 수집된 공고와 오류 건수 함께 표시")
 
     window.collect = lambda s, log, stop: (_ for _ in ()).throw(ConnectionError("net::ERR_INTERNET_DISCONNECTED"))
     win.start_collect()

@@ -134,6 +134,24 @@ class IndexTest(unittest.TestCase):
         self.assertTrue(any("이어서" in m for m in logs))
         self.assertEqual(json.loads(gzip.decompress(self.path.read_bytes()))["done"], 0)
 
+    def test_unavailable_index_stops_and_allows_retry(self):
+        idx = jp.CompanyIndex(self.path)
+        driver = FakeDriver(fail=[jp.SITEMAP_URL])
+        result = jp.read_ratings(driver, ["삼성전자"], index=idx, interval=0, log=lambda _: None)
+        self.assertEqual(driver.requested, [jp.SITEMAP_URL])
+        self.assertEqual(result["삼성전자"].rating_status, "failed")
+        result = jp.read_ratings(FakeDriver(), ["삼성전자"], index=idx, interval=0, log=lambda _: None)
+        self.assertEqual(result["삼성전자"].rating, 3.8)
+
+    def test_truncated_index_is_rebuilt(self):
+        self.path.write_bytes(gzip.compress(b"{}")[:-5])
+        self.assertEqual(jp.CompanyIndex.load(self.path).ids, {})
+
+    def test_stop_prevents_initial_request(self):
+        driver = FakeDriver()
+        result = jp.read_ratings(driver, ["삼성전자"], index=jp.CompanyIndex(self.path), stop=lambda: True)
+        self.assertEqual((result, driver.requested), ({}, []))
+
 
 class SharedIndexTest(unittest.TestCase):
     def test_loaded_once_and_reused(self):

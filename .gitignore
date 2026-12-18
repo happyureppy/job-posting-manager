@@ -1,6 +1,25 @@
+# 실행할 때 생기는 파일 (키·저장 기록·로그)
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.env
+.env.*
+!.env.example
 data/
+api_key.txt
+*.db
+*.db-*
+*.sqlite*
+*.log
+api_usage.json
+api_usage.tmp
+jobplanet_index.json.*
 *.xlsx
+# exe 빌드 결과, 화면 점검 스크린샷
 build/
 dist/
 *.spec

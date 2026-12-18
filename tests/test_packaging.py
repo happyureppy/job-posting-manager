@@ -34,7 +34,7 @@ def fresh_config(env: dict, frozen: bool = False):
 
 class DataDirTest(unittest.TestCase):
     def tearDown(self):
-        fresh_config({"JOB_MANAGER_DATA": None})
+        fresh_config({"JOB_MANAGER_DATA": os.getenv("JOB_MANAGER_DATA")})
 
     def test_python_run_uses_job_manager_data(self):
         c = fresh_config({"JOB_MANAGER_DATA": None})

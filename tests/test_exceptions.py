@@ -1,10 +1,12 @@
 """예외 처리: 잘못된 파일·응답·환경에서도 멈추지 않는지."""
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
@@ -40,6 +42,21 @@ class KeyFileTest(TmpDir):
 
 
 class StorageTest(TmpDir):
+    def test_locked_database_is_not_replaced(self):
+        db = self.dir / "jobs.db"
+        store = Storage(db)
+        store.set_setting("marker", 42)
+        store.close()
+        with patch.object(Storage, "_open", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaises(sqlite3.OperationalError):
+                Storage(db)
+        self.assertEqual(list(self.dir.glob("*.broken-*")), [])
+        store = Storage(db)
+        try:
+            self.assertEqual(store.get_setting("marker"), 42)
+        finally:
+            store.close()
+
     def test_corrupt_db_is_moved_aside(self):
         db = self.dir / "jobs.db"
         db.write_bytes(b"this is not a sqlite database" * 100)
@@ -113,6 +130,10 @@ class KakaoTest(TmpDir):
         self.assertEqual(counter.used_today(), 1)
 
     def test_malformed_drive(self):
+        for route in ({"result_code": []}, {"result_code": 0, "summary": "bad"},
+                      {"result_code": 0, "summary": {"duration": float("nan")}},
+                      {"result_code": 0, "summary": {"duration": True}}):
+            self.assertEqual(kakao_api.parse_drive({"routes": [route]}), (None, "failed"))
         for data in ([], {"routes": "x"}, {"routes": [None, {"summary": None}]},
                      {"routes": [{"result_code": 0, "summary": {"duration": "x"}}]}):
             self.assertEqual(self.client(data).drive_minutes((37.5, 127.0), (37.6, 127.1)), (None, "failed"))
@@ -124,6 +145,14 @@ class KakaoTest(TmpDir):
         self.assertEqual(c.used_today(), 0)
         c.add()
         self.assertEqual(c.used_today(), 1)
+
+    def test_corrupt_usage_and_limit(self):
+        p = self.dir / "usage.json"
+        p.write_text(json.dumps({date.today().isoformat(): "invalid"}), encoding="utf-8")
+        counter = kakao_api.UsageCounter(p, limit=1)
+        self.assertTrue(counter.add())
+        self.assertFalse(counter.add())
+        self.assertEqual(counter.used_today(), 1)
 
 
 class HintTest(unittest.TestCase):

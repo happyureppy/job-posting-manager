@@ -209,6 +209,19 @@ class FakeFetchDriver:
 
 
 class FetchScraperTest(unittest.TestCase):
+    def test_malformed_card_does_not_drop_good_cards(self):
+        page = {"recruitData": [CATCH_ITEMS[0], {"RecruitID": 42, "RecruitTitle": []},
+                                {"RecruitID": 43, "RecruitTitle": 123}]}
+        d = FakeFetchDriver(lambda _: {"status": 200, "value": page})
+        jobs, status = catch.search(d, "개발", "", TODAY, log=lambda _: None)
+        self.assertEqual((len(jobs), status), (2, "last"))
+
+    def test_stop_between_detail_batches(self):
+        jobs = [catch.parse_item(CATCH_ITEMS[0], "개발", "", TODAY) for _ in range(12)]
+        d = FakeFetchDriver(lambda _: {"status": 200, "value": CATCH_WORK})
+        count = catch.fill_details(d, jobs, interval=0, stop=lambda: bool(d.calls))
+        self.assertEqual((count, len(d.calls)), (10, 1))
+
     def test_incruit_search_and_details(self):
         d = FakeFetchDriver(lambda u: {"status": 200, "value": INCRUIT_CARDS} if "search.asp" in u
                             else {"status": 200, "value": INCRUIT_LD})

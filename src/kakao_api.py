@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import date
 from pathlib import Path
 from typing import Optional, Protocol
@@ -48,16 +49,23 @@ class UsageCounter:
         return data if isinstance(data, dict) else {}
 
     def used_today(self) -> int:
-        return self._load().get(date.today().isoformat(), 0)
+        count = self._load().get(date.today().isoformat(), 0)
+        return count if type(count) is int and count >= 0 else 0
 
     def can_call(self) -> bool:
         return self.used_today() < self.limit
 
-    def add(self) -> None:
+    def add(self) -> bool:
+        """요청 직전에 한도를 확인하고 사용량 파일을 한 번만 읽는다."""
+        used = self.used_today()
+        if used >= self.limit:
+            return False
         today = date.today().isoformat()
-        data = {today: self._load().get(today, 0) + 1}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data), encoding="utf-8")
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({today: used + 1}), encoding="utf-8")
+        tmp.replace(self.path)
+        return True
 
 
 class KakaoClient:
@@ -80,14 +88,15 @@ class KakaoClient:
         try:
             r = self.session.get(base + path, params=params, timeout=self.timeout,
                                  headers={"Authorization": f"KakaoAK {self.api_key}"})
-        except requests.RequestException as e:
-            raise ApiError("failed", str(e)) from e
+        except (requests.RequestException, UnicodeError) as e:
+            # 예외 원문과 서버 응답에는 요청 주소·인증 정보가 포함될 수 있다.
+            raise ApiError("failed", type(e).__name__) from None
         if r.status_code in (401, 403):
-            raise ApiError("auth", f"HTTP {r.status_code} {r.text[:200]}")
+            raise ApiError("auth", f"HTTP {r.status_code}")
         if r.status_code == 429:
             raise ApiError("quota", "HTTP 429")
         if r.status_code != 200:
-            raise ApiError("failed", f"HTTP {r.status_code} {r.text[:200]}")
+            raise ApiError("failed", f"HTTP {r.status_code}")
         try:
             return r.json()
         except ValueError as e:
@@ -97,10 +106,17 @@ class KakaoClient:
     def _first_lat_lng(data) -> Optional[tuple[float, float]]:
         """검색 결과 첫 번째의 (위도, 경도). 결과가 없으면 None."""
         try:
-            docs = data.get("documents") or []
-            return (float(docs[0]["y"]), float(docs[0]["x"])) if docs else None
-        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as e:
-            raise ApiError("failed", f"좌표 응답 형식이 다름: {e!r}") from e
+            docs = data["documents"]
+            if not isinstance(docs, list):
+                raise ValueError
+            if not docs:
+                return None
+            lat, lng = float(docs[0]["y"]), float(docs[0]["x"])
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                raise ValueError
+            return lat, lng
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ApiError("failed", "좌표 응답 형식이 다름") from None
 
     def geocode_address(self, address: str) -> Optional[tuple[float, float]]:
         """주소 → (위도, 경도)."""
@@ -118,13 +134,12 @@ class KakaoClient:
         """지금 출발할 때의 자동차 소요 분. 하루 한도에 닿으면 부르지 않고 'quota'."""
         if not self.api_key:
             return None, "no_key"
-        if not self.counter.can_call():
-            return None, "quota"
         params = {"origin": f"{origin[1]},{origin[0]}", "destination": f"{dest[1]},{dest[0]}",
                   "priority": "RECOMMEND", "summary": "true"}
         try:
             # 실패해도 호출 한 번으로 센다 (무료 한도는 요청 수 기준)
-            self.counter.add()
+            if not self.counter.add():
+                return None, "quota"
             data = self._get(DIRECTIONS_PATH, params, base=NAVI_BASE)
         except ApiError as e:
             return None, e.status if e.status in ("quota", "no_key", "auth") else "failed"
@@ -140,11 +155,18 @@ def parse_drive(data) -> tuple[Optional[int], str]:
     if route is None:
         return None, "failed"
     code = route.get("result_code")
+    if type(code) is not int:
+        return None, "failed"
     if code in NO_ROUTE_CODES:
         return None, "no_route"
     if code != 0:
         return None, "failed"
-    seconds = (route.get("summary") or {}).get("duration")
-    if not isinstance(seconds, (int, float)) or seconds < 0:
+    summary = route.get("summary")
+    seconds = summary.get("duration") if isinstance(summary, dict) else None
+    if type(seconds) not in (int, float) or seconds < 0:
         return None, "failed"
-    return max(1, round(seconds / 60)), "ok"
+    try:
+        minutes = seconds / 60
+    except OverflowError:
+        return None, "failed"
+    return (max(1, round(minutes)), "ok") if math.isfinite(minutes) else (None, "failed")

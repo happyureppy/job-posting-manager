@@ -97,8 +97,9 @@ def search(driver, keyword: str, field_name: str, today: date, timeout: float = 
                             is_last=is_last)
 
 
-def fill_details(driver, jobs: list[Job], interval: float = 0.3, timeout: float = 15) -> int:
+def fill_details(driver, jobs: list[Job], interval: float = 0.3, timeout: float = 15,
+                 *, stop=lambda: False) -> int:
     """여러 공고의 근무지를 한 번에 채운다. 성공한 건수."""
     from scraper.common import run_fetch_details
     return run_fetch_details(driver, jobs, origin=ORIGIN, url_of=lambda j: WORK_URL.format(job_id=j.job_id),
-                             kind="json", apply=apply_work_area, gap=interval, timeout=timeout)
+                             kind="json", apply=apply_work_area, gap=interval, timeout=timeout, stop=stop)
