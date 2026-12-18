@@ -1,12 +1,8 @@
-"""잡코리아 공개 채용검색 수집.
+"""잡코리아 공개 채용검색 (robots.txt 허용: /Search/, /Recruit/GI_Read/).
 
-페이지 구조
-- 검색 결과: 페이지당 20건. 공고 제목 링크는 a[data-sentry-component="Title"], href에 /Recruit/GI_Read/<공고ID>
-  카드 텍스트 줄: 제목 / 회사 / 근무지 / 직무 / (연봉) / 지원방법 / 경력 / 'MM/DD(요일) 등록' / 'MM/DD(요일) 마감' 또는 '상시채용'
-- 상세: JSON-LD(JobPosting)의 jobLocation.address.streetAddress, validThrough, educationRequirements,
-  experienceRequirements
-- robots.txt는 검색(/Search/)과 상세(/Recruit/GI_Read/)를 막지 않는다.
-화면의 class 이름은 자주 바뀌므로 쓰지 않고, 위 속성과 텍스트 규칙으로만 읽는다.
+검색 결과는 페이지당 20건. 카드 줄을 화면 글자 배치로 나눠 읽으므로 검색은 페이지를 열어 읽는다.
+화면 class 이름은 자주 바뀌어 쓰지 않고, 제목 링크 속성과 줄 규칙으로만 읽는다.
+상세는 HTML 안의 JSON-LD(JobPosting)에서 주소·마감 일시·학력을 읽는다.
 """
 from __future__ import annotations
 
@@ -19,14 +15,14 @@ from urllib.parse import quote
 from filters import parse_deadline, parse_iso_deadline
 from models import Job, now_iso
 
-SEARCH_URL = "https://www.jobkorea.co.kr/Search/?stext={kw}&tabType=recruit&Page_No={page}"
-DETAIL_URL = "https://www.jobkorea.co.kr/Recruit/GI_Read/{job_id}"
+ORIGIN = "https://www.jobkorea.co.kr"
+SEARCH_URL = ORIGIN + "/Search/?stext={kw}&tabType=recruit&Page_No={page}"
+DETAIL_URL = ORIGIN + "/Recruit/GI_Read/{job_id}"
+PER_PAGE = 20
 TITLE_SELECTOR = 'a[data-sentry-component="Title"]'
 
-# 검색 결과 카드에서 (링크, 제목, 회사, 카드 텍스트 줄)을 꺼내는 스크립트
 CARD_JS = r"""
 return [...document.querySelectorAll('a[data-sentry-component="Title"]')].map(t => {
-  // 카드 = 제목 링크를 하나만 품은 가장 큰 조상 (다음 공고가 섞이기 직전까지 올라간다)
   let c = t;
   while (c.parentElement && c.parentElement.querySelectorAll('a[data-sentry-component="Title"]').length === 1) c = c.parentElement;
   const anchors = [...c.querySelectorAll('a[href*="/Recruit/GI_Read/"]')];
@@ -36,7 +32,6 @@ return [...document.querySelectorAll('a[data-sentry-component="Title"]')].map(t 
 });
 """
 
-# 카드 텍스트 중 공고 정보가 아닌 줄
 NOISE = {"스크랩", "•", "신입 지원 가능", "즉시 지원", "홈페이지 지원", "이메일 지원", "우편 지원", "방문 지원"}
 _CAREER = re.compile(r"신입|경력")
 BENEFIT_WORDS = ("보험", "연차", "휴가", "이벤트", "지원,", "식사")
@@ -44,18 +39,19 @@ _JOB_ID = re.compile(r"/Recruit/GI_Read/(\d+)")
 
 
 def job_id_from_url(url: str) -> Optional[str]:
+    """'/Recruit/GI_Read/50089017' → '50089017'."""
     m = _JOB_ID.search(url or "")
     return m.group(1) if m else None
 
 
 def parse_card(raw: dict, keyword: str, field_name: str, today: date) -> Optional[Job]:
-    """CARD_JS 결과 한 건 → Job. 공고 ID가 없으면 None."""
+    """검색 카드 한 건 → Job. 줄 중 마감·경력·연봉을 먼저 고르고, 복리후생을 뺀 나머지가 근무지·직무 순서."""
     job_id = job_id_from_url(raw.get("href", ""))
     if not job_id:
         return None
     title, company = raw.get("title", ""), raw.get("company", "")
     lines = raw.get("lines", [])
-    if title in lines:  # 제목 앞의 배지('합격축하금 100만원', '신입 지원 가능' 등)는 버린다
+    if title in lines:
         lines = lines[lines.index(title) + 1:]
     rest = [line for line in lines
             if line not in NOISE and line != title and not line.endswith("등록")
@@ -64,7 +60,6 @@ def parse_card(raw: dict, keyword: str, field_name: str, today: date) -> Optiona
     deadline_raw = next((s for s in rest if "마감" in s or "상시" in s), "")
     career = next((s for s in rest if _CAREER.search(s) and len(s) <= 12), "")
     salary = next((s for s in rest if s.startswith("연봉") or "만원" in s), "")
-    # 남은 줄 중 복리후생('4대보험, 반차제도, …')을 빼면 근무지, 직무 순서
     others = [s for s in rest if s not in (deadline_raw, career, salary)
               and not any(w in s for w in BENEFIT_WORDS)]
     location = others[0] if others else ""
@@ -77,7 +72,7 @@ def parse_card(raw: dict, keyword: str, field_name: str, today: date) -> Optiona
 
 
 def parse_jobposting(ld_texts: list[str]) -> dict:
-    """상세 페이지 JSON-LD 중 JobPosting을 찾아 필요한 값만 돌려준다."""
+    """상세 JSON-LD 중 JobPosting에서 필요한 값만."""
     for text in ld_texts:
         try:
             data = json.loads(text)
@@ -109,16 +104,15 @@ def parse_jobposting(ld_texts: list[str]) -> dict:
 
 
 def _text(value) -> str:
-    """JSON-LD 값 중 문자열만 쓴다. (경력·학력이 객체로 오는 경우도 있어 그대로 넣으면 DB·Excel 저장에서 오류)"""
+    """JSON-LD 값 중 문자열만 쓴다 (경력·학력이 객체로 오는 경우가 있다)."""
     return value.strip() if isinstance(value, str) else ""
 
 
-def apply_detail(job: Job, info: dict) -> None:
-    """상세 정보로 빈 칸을 채우고 마감일시를 정확히 맞춘다."""
+def apply_detail(job: Job, info: dict) -> bool:
+    """상세 정보로 빈 칸을 채우고 마감 일시를 맞춘다. 상시채용의 validThrough는 임시 날짜라 쓰지 않는다."""
     if not info:
-        return
+        return False
     job.address = _text(info.get("address")) or job.address
-    # 상시채용 공고의 validThrough는 '등록일+1년' 같은 임시 날짜라서 쓰지 않는다
     if isinstance(info.get("valid_through"), str) and info["valid_through"] and job.deadline_kind != "rolling":
         job.deadline = parse_iso_deadline(info["valid_through"]) or job.deadline
         m = re.search(r"T(\d{1,2}):(\d{2})", info["valid_through"])
@@ -126,24 +120,22 @@ def apply_detail(job: Job, info: dict) -> None:
     job.education = _text(info.get("education")) or job.education
     job.career = job.career or _text(info.get("experience"))
     job.company = job.company or _text(info.get("company"))
+    return True
 
 
-# ---------------- Selenium으로 페이지 읽기 ----------------
-
-
-def search(driver, keyword: str, field_name: str, today: date, pages: int = 2,
-           interval: float = 1.5, timeout: float = 15, log=print, start: int = 1) -> tuple[list[Job], str]:
-    """검색어 하나를 start 페이지부터 pages개 수집. (공고 목록, 상태) 상태: ok | last | timeout | error"""
+def search(driver, keyword: str, field_name: str, today: date, timeout: float = 15, log=print,
+           start: int = 1) -> tuple[list[Job], str]:
+    """검색어 하나의 start 페이지."""
     from scraper.common import run_search
-    return run_search(driver, site="잡코리아", url_for=lambda p: SEARCH_URL.format(kw=quote(keyword), page=p),
+    return run_search(driver, site="잡코리아", url=SEARCH_URL.format(kw=quote(keyword), page=start),
                       ready_selector=TITLE_SELECTOR, card_js=CARD_JS,
-                      parse=lambda r: parse_card(r, keyword, field_name, today), per_page=20,
-                      keyword=keyword, pages=pages, interval=interval, timeout=timeout, log=log, start=start)
+                      parse=lambda r: parse_card(r, keyword, field_name, today), per_page=PER_PAGE,
+                      keyword=keyword, page=start, timeout=timeout, log=log)
 
 
-def fill_detail(driver, job: Job, interval: float = 1.0, timeout: float = 15) -> bool:
-    """상세 페이지 JSON-LD로 주소·마감일시·학력을 채운다. 성공 여부를 돌려준다."""
-    from scraper.common import LD_JS, run_detail
-    return run_detail(driver, job, ready_selector='script[type="application/ld+json"]',
-                      read=lambda d: parse_jobposting(d.execute_script(LD_JS) or []),
-                      apply=apply_detail, interval=interval, timeout=timeout)
+def fill_details(driver, jobs: list[Job], interval: float = 0.5, timeout: float = 15) -> int:
+    """여러 공고의 상세를 HTML만 받아 한 번에 채운다. 성공한 건수."""
+    from scraper.common import run_fetch_details
+    return run_fetch_details(driver, jobs, origin=ORIGIN, url_of=lambda j: j.url, kind="ld",
+                             apply=lambda job, ld: apply_detail(job, parse_jobposting(ld)),
+                             gap=interval, timeout=timeout)

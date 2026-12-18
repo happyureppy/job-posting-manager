@@ -1,12 +1,12 @@
-"""지역 필터: 시·도 짧은 이름 ↔ 근무지 표기."""
+"""지역 조건(시·도, 시·군·구) 맞추기."""
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path[:0] = [str(ROOT)]
-from filters import matches_region  # noqa: E402
-from models import Job  # noqa: E402
+from filters import matches_region
+from models import Job
 
 
 def job(loc):
@@ -20,7 +20,6 @@ class RegionTest(unittest.TestCase):
                  ("경기 성남시", ["서울"], False), ("", ["서울"], True), ("경기 광주시", ["경기"], True),
                  ("강원특별자치도 춘천시", ["강원"], True), ("전북특별자치도 전주시", ["전북"], True),
                  ("경상남도 창원시", ["경남", "부산"], True), ("부산 해운대구", [], True),
-                 # 시·군·구 단위
                  ("서울 강남구", ["서울 강남구"], True), ("서울 서초구", ["서울 강남구"], False),
                  ("경기 성남시 분당구", ["경기 성남시"], True), ("경기 광주시", ["경기 광주시"], True),
                  ("광주 서구", ["경기 광주시"], False), ("서울 중구", ["서울 중구"], True), ("부산 중구", ["서울 중구"], False),

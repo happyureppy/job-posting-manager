@@ -1,9 +1,5 @@
-"""시·도 경계(GeoJSON)를 프로그램에 넣을 작은 지도 데이터(korea_map.json)로 줄인다.
-
-원자료: 통계청 SGIS 센서스용 행정구역경계 2018 (공공누리 제1유형)
-        https://github.com/southkorea/southkorea-maps  kostat/2018/json/skorea-provinces-2018-geo.json
-        시·군·구 경계: 같은 곳의 skorea-municipalities-2018-geo.json (서울 구, 경기 시·군 상세 지도)
-실행:   python tools/build_korea_map.py <provinces-geo.json> <municipalities-geo.json> src/qtui/korea_map.json
+"""지역 선택 지도 데이터(src/qtui/korea_map.json) 만들기.
+통계청 SGIS 2018 경계(southkorea-maps)를 받아 단순화하고, 현재 행정구역(인천 미추홀구, 대구 군위군)에 맞춘다.
 """
 import re
 import json
@@ -14,11 +10,10 @@ SHORT = {"서울특별시": "서울", "부산광역시": "부산", "대구광역
          "대전광역시": "대전", "울산광역시": "울산", "세종특별자치시": "세종", "경기도": "경기", "강원도": "강원",
          "충청북도": "충북", "충청남도": "충남", "전라북도": "전북", "전라남도": "전남", "경상북도": "경북",
          "경상남도": "경남", "제주특별자치도": "제주"}
-W = 1000                  # 지도 폭(가로) 좌표
-# 무게중심에 글자를 두면 겹치는 곳: 손으로 옮긴 글자 위치 (지도 좌표)
+W = 1000
 LABEL_FIX = {"경기": (372, 128)}
-TOL = 1.1                 # 단순화 허용 오차 (지도 좌표 단위)
-MIN_AREA = 40.0           # 이보다 작은 섬은 뺀다 (지도 좌표 단위의 넓이)
+TOL = 1.1
+MIN_AREA = 40.0
 
 
 def project(lon, lat, lat0=36.0):
@@ -26,7 +21,6 @@ def project(lon, lat, lat0=36.0):
 
 
 def dp(points, tol):
-    """Douglas-Peucker 단순화 (반복문)."""
     if len(points) < 3:
         return points
     keep = [False] * len(points)
@@ -50,7 +44,6 @@ def dp(points, tol):
 
 
 def simplify_ring(ring, tol):
-    """닫힌 고리는 처음 점에서 가장 먼 점으로 둘로 나눠 각각 단순화한다 (처음=끝이라 그대로는 안 됨)."""
     if ring[0] == ring[-1]:
         ring = ring[:-1]
     far = max(range(len(ring)), key=lambda i: math.dist(ring[0], ring[i]))
@@ -75,7 +68,6 @@ def centroid(ring):
 
 
 def inner_point(rings):
-    """도형 안쪽이 확실한 점: 무게중심 높이 근처의 가로줄에서 가장 긴 안쪽 구간의 가운데."""
     outer = [r[0] for r in rings]
     ys = [y for r in outer for _, y in r]
     cy = sum(centroid(r)[1] * area(r) for r in outer) / sum(area(r) for r in outer)
@@ -91,7 +83,7 @@ def inner_point(rings):
                         xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
         xs.sort()
         for a, b in zip(xs[::2], xs[1::2]):
-            score = (b - a) - abs(k) * span / 60     # 가운데 줄을 조금 더 좋아한다
+            score = (b - a) - abs(k) * span / 60
             if best is None or score > best[0]:
                 best = (score, ((a + b) / 2, y))
     return best[1]
@@ -101,10 +93,10 @@ PREFIX = {"서울": "11", "부산": "21", "대구": "22", "인천": "23", "광�
           "경기": "31", "강원": "32", "충북": "33", "충남": "34", "전북": "35", "전남": "36", "경북": "37", "경남": "38",
           "제주": "39"}
 METROS = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종"]
-RENAME = {"23": {"남구": "미추홀구"}}     # 2018년 7월 인천 남구 → 미추홀구
-MOVE = {"군위군": ("37", "22")}           # 2023년 7월 경북 군위군 → 대구
-DROP_WEST = {"옹진군": 126.35}             # 인천 옹진군의 먼 섬(백령·대청·연평·덕적도 등)은 지도에서 뺀다 (영흥도는 남음)
-INSET = {"울릉군"}                         # 경북 울릉군은 지도 오른쪽 위 작은 칸으로 옮긴다
+RENAME = {"23": {"남구": "미추홀구"}}
+MOVE = {"군위군": ("37", "22")}
+DROP_WEST = {"옹진군": 126.35}
+INSET = {"울릉군"}
 
 
 def province_of(f) -> str:
@@ -117,14 +109,13 @@ def province_of(f) -> str:
 def unit_name(f, prov: str) -> str:
     name = f["properties"]["name"]
     name = RENAME.get(PREFIX[prov], {}).get(name, name)
-    if prov not in METROS:                 # 도의 '수원시장안구' 같은 구는 '수원시'로 묶는다
+    if prov not in METROS:
         m = re.match(r"^(.+?시)(.+구)$", name)
         name = m.group(1) if m else name
     return name
 
 
 def shape(polys_ll, tf, tol, min_area):
-    """경도·위도 다각형들 → 지도 좌표로 옮기고 단순화."""
     out = []
     for poly in polys_ll:
         rings = []
@@ -148,7 +139,6 @@ def geo_polys(f):
 
 
 def build_detail(muni, provinces, prov):
-    """한 시·도의 시·군·구 지도. 주변 광역시(그 도 안쪽에 있는 곳)는 회색 배경으로 함께 넣는다."""
     groups = {}
     for f in muni:
         if province_of(f) == prov:
@@ -161,11 +151,11 @@ def build_detail(muni, provinces, prov):
     xs, ys = [x for x, _ in pts], [y for _, y in pts]
     x0, y0 = min(xs), min(ys)
     scale = W / max(max(xs) - x0, max(ys) - y0)
-    tf = lambda x, y: ((x - x0) * scale, (y - y0) * scale)  # noqa: E731
+    tf = lambda x, y: ((x - x0) * scale, (y - y0) * scale)
     regions = []
     for name, ps in groups.items():
         polys = shape(ps, tf, TOL * 0.8, MIN_AREA / 4)
-        if name in INSET:   # 오른쪽 위 구석으로 옮긴다
+        if name in INSET:
             ix = [x for p in polys for r in p for x, _ in r]
             iy = [y for p in polys for r in p for _, y in r]
             dx = (max(xs) - x0) * scale - max(ix) - 20
@@ -210,9 +200,9 @@ def main(src, src_muni, dst):
             for i, ring in enumerate(poly):
                 pts = [((x - x0) * scale, (y - y0) * scale) for x, y in ring]
                 if i == 0 and area(pts) < MIN_AREA:
-                    break                       # 작은 섬
+                    break
                 if i > 0 and area(pts) < MIN_AREA:
-                    continue                    # 작은 구멍
+                    continue
                 s = simplify_ring(pts, TOL)
                 if len(s) >= 4:
                     rings.append([[round(x, 1), round(y, 1)] for x, y in s])
@@ -232,7 +222,7 @@ def main(src, src_muni, dst):
     data["detail"] = {}
     for prov in PREFIX:
         d = build_detail(muni, provinces, prov)
-        if len(d["regions"]) > 1:            # 세종처럼 나눌 곳이 없으면 상세 지도 없음
+        if len(d["regions"]) > 1:
             data["detail"][prov] = d
         print(prov, len(d["regions"]), "곳, 점", sum(len(r) for x in d["regions"] for p in x["polygons"] for r in p),
               "· 주변", [c["name"] for c in d["context"]])

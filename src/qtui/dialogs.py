@@ -1,5 +1,4 @@
-"""안내 창 모음. 화면 코드는 QMessageBox·QFileDialog를 직접 부르지 않고 이 함수들을 부른다.
-(테스트에서는 이 함수들을 바꿔 끼워 창 없이 흐름을 확인한다)"""
+"""알림·질문 창. 화면 점검(tests/ui_qt.py)에서 가짜로 바꿔 끼울 수 있게 한곳에 모았다."""
 from __future__ import annotations
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
@@ -39,6 +38,6 @@ def ask_save(parent: QWidget | None, title: str, text: str) -> str:
 
 
 def run(dlg) -> bool:
-    """팝업을 띄우고 '확인'류로 닫혔는지."""
+    """대화상자를 띄우고 '확인'으로 닫았는지 돌려준다."""
     from PySide6.QtWidgets import QDialog
     return dlg.exec() == QDialog.DialogCode.Accepted

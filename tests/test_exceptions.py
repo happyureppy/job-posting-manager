@@ -1,23 +1,21 @@
-"""예외 처리 점검: 잘못된 파일·응답·환경을 일부러 만들어 프로그램이 멈추지 않는지 확인한다."""
+"""예외 처리: 잘못된 파일·응답·환경에서도 멈추지 않는지."""
 import json
-import sqlite3
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-import config  # noqa: E402
-import errlog  # noqa: E402
-import kakao_api  # noqa: E402
-import pipeline  # noqa: E402
-from controller import Controller  # noqa: E402
-from models import Job  # noqa: E402
-from scraper import jobkorea, saramin  # noqa: E402
-from storage import Storage  # noqa: E402
+import config
+import errlog
+import kakao_api
+import pipeline
+from controller import Controller
+from scraper import jobkorea, saramin
+from storage import Storage
 
 
 class TmpDir(unittest.TestCase):
@@ -31,7 +29,6 @@ class TmpDir(unittest.TestCase):
 
 class KeyFileTest(TmpDir):
     def test_key_file_saved_as_cp949(self):
-        """메모장에서 ANSI(cp949)로 저장한 api_key.txt도 읽는다 (예전: UnicodeDecodeError로 프로그램이 안 켜짐)."""
         p = self.dir / "api_key.txt"
         p.write_bytes("# 카카오 키 파일\nKAKAO_REST_API_KEY=abcdefabcdefabcdefabcdefabcdef12\n".encode("cp949"))
         self.assertEqual(config.read_key_file(p), "abcdefabcdefabcdefabcdefabcdef12")
@@ -44,7 +41,6 @@ class KeyFileTest(TmpDir):
 
 class StorageTest(TmpDir):
     def test_corrupt_db_is_moved_aside(self):
-        """jobs.db가 깨져 있으면 옆으로 옮겨 두고 새 DB로 시작한다 (예전: 프로그램이 안 켜짐)."""
         db = self.dir / "jobs.db"
         db.write_bytes(b"this is not a sqlite database" * 100)
         s = Storage(db)
@@ -62,7 +58,6 @@ class StorageTest(TmpDir):
         s.close()
 
     def test_wrong_setting_types_fall_back_to_default(self):
-        """DB의 설정값 형식이 틀리면 기본값을 쓴다 (예전: int('abc')로 수집 시작에서 오류)."""
         s = Storage(self.dir / "jobs.db")
         s.set_setting("target_count", "abc")
         s.set_setting("keywords", "임베디드")
@@ -97,15 +92,30 @@ class KakaoTest(TmpDir):
         return kakao_api.KakaoClient(api_key="k" * 32, session=FakeSession(data), counter=counter)
 
     def test_malformed_geocode_is_api_error(self):
-        """좌표 칸이 이상한 응답은 '조회 실패'로 처리한다 (예전: KeyError가 수집 결과까지 날려버림)."""
         for data in ({"documents": [{"y": "abc", "x": "1"}]}, {"documents": [{}]}, {"documents": "x"}, []):
             with self.assertRaises(kakao_api.ApiError):
                 self.client(data).geocode_address("서울 강남구 테헤란로 1")
 
-    def test_malformed_transit(self):
-        for data in ([], {"routes": "x"}, {"routes": [None, {"properties": None}]}):
-            self.assertEqual(self.client(data).transit_minutes((37.5, 127.0), (37.6, 127.1)), (None, "no_route")
-                             if isinstance(data, dict) else (None, "failed"))
+    def test_drive_request(self):
+        seen = {}
+
+        class Session(FakeSession):
+            def get(self, url, params=None, headers=None, **k):
+                seen.update(url=url, params=params, headers=headers)
+                return FakeResponse(self.data)
+        ok = {"routes": [{"result_code": 0, "summary": {"distance": 9000, "duration": 1500}}]}
+        counter = kakao_api.UsageCounter(self.dir / "usage.json", limit=900)
+        c = kakao_api.KakaoClient(api_key="k" * 32, session=Session(ok), counter=counter)
+        self.assertEqual(c.drive_minutes((37.62, 127.06), (37.50, 127.03)), (25, "ok"))
+        self.assertEqual(seen["url"], "https://apis-navi.kakaomobility.com/v1/directions")
+        self.assertEqual((seen["params"]["origin"], seen["params"]["destination"]), ("127.06,37.62", "127.03,37.5"))
+        self.assertEqual(seen["headers"]["Authorization"], "KakaoAK " + "k" * 32)
+        self.assertEqual(counter.used_today(), 1)
+
+    def test_malformed_drive(self):
+        for data in ([], {"routes": "x"}, {"routes": [None, {"summary": None}]},
+                     {"routes": [{"result_code": 0, "summary": {"duration": "x"}}]}):
+            self.assertEqual(self.client(data).drive_minutes((37.5, 127.0), (37.6, 127.1)), (None, "failed"))
 
     def test_usage_file_not_dict(self):
         p = self.dir / "usage.json"
@@ -129,7 +139,6 @@ class HintTest(unittest.TestCase):
 
 class CollectFailTest(unittest.TestCase):
     def test_all_pages_fail_gives_network_hint(self):
-        """모든 검색이 실패하면 '0건'만 말하지 않고 인터넷·Chrome을 확인하라고 알려준다."""
         old = (jobkorea.search, saramin.search, pipeline._Browser._make, config.REQUEST_INTERVAL_SEC)
         try:
             class D:
@@ -139,7 +148,7 @@ class CollectFailTest(unittest.TestCase):
             config.REQUEST_INTERVAL_SEC = 0
             jobkorea.search = saramin.search = lambda *a, **k: ([], "error")
             logs = []
-            r = pipeline.collect(pipeline.CollectSettings(keywords=["임베디드"], target_count=20),
+            r = pipeline.collect(pipeline.CollectSettings(keywords=["임베디드"], sources=["jobkorea", "saramin"], target_count=20),
                                  today=date(2026, 12, 4), log=logs.append)
             self.assertEqual(r.jobs, [])
             self.assertTrue(any("인터넷" in m for m in logs), logs)

@@ -1,4 +1,4 @@
-"""화면 페이지: 최신 공고 / 저장 공고 / 설정, 그리고 선택한 공고의 상세 패널."""
+"""화면의 세 페이지(최신 공고·저장 공고·설정)와 오른쪽 상세 칸."""
 from __future__ import annotations
 
 import sqlite3
@@ -7,7 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QProgressBar,
@@ -18,7 +18,8 @@ import config
 from commute import commute_text
 from errlog import hint, log_exception, short
 from controller import UiSettings
-from models import Job
+from models import SITE_NAMES, Job
+from pipeline import SCRAPERS
 from qtui import dialogs
 from qtui.region_map import RegionField
 from qtui.table import GEO_TEXT, JobTableModel, JobTableView, rating_text
@@ -55,7 +56,6 @@ def _matches(job: Job, words: list[str]) -> bool:
 
 
 def _rating_sort(jobs: list[Job]) -> list[Job]:
-    """평점 높은 순. 평점을 모르는 공고는 뒤로 (원래 순서 유지)."""
     def key(j: Job):
         r = j.rating.rating if j.rating and j.rating.rating is not None else None
         return (r is None, -(r or 0))
@@ -63,20 +63,18 @@ def _rating_sort(jobs: list[Job]) -> list[Job]:
 
 
 class MemoEdit(QPlainTextEdit):
-    """다른 곳을 누르면(포커스가 빠지면) 메모를 저장한다."""
-
+    """다른 곳을 누르면 저장되는 메모 칸."""
     def __init__(self, on_leave):
         super().__init__()
         self.on_leave = on_leave
 
-    def focusOutEvent(self, event):  # noqa: N802
+    def focusOutEvent(self, event):
         super().focusOutEvent(event)
         self.on_leave()
 
 
 class DetailPanel(QFrame):
-    """선택한 공고의 정보, 관심·지원 완료·메모, 링크 버튼."""
-
+    """고른 공고의 정보, 지원 완료·메모, 원문·잡플래닛·길찾기 버튼."""
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.setObjectName("card")
@@ -87,7 +85,7 @@ class DetailPanel(QFrame):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(8)
 
-        self.empty = _label("목록에서 공고를 선택하세요.\n\n두 번 누르면 원문이 열리고,\n맨 왼쪽 체크로 바로 저장할 수 있습니다.",
+        self.empty = _label("목록에서 공고를 누르세요.\n\n두 번 누르면 원문이 열리고,\n맨 왼쪽 칸에 체크한 뒤 '저장'을 누르면 저장됩니다.",
                             "muted", wrap=True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.empty, 1)
@@ -125,7 +123,7 @@ class DetailPanel(QFrame):
 
         links = QHBoxLayout()
         links.addWidget(_button("원문 열기", self.open_url, "primary"))
-        links.addWidget(_button("블라인드", self.open_blind))
+        links.addWidget(_button("잡플래닛", self.open_rating))
         links.addWidget(_button("길찾기", self.open_route, tip="카카오맵에서 출발지→근무지 길찾기"))
         links.addStretch(1)
         b.addLayout(links)
@@ -137,11 +135,8 @@ class DetailPanel(QFrame):
 
         checks = QHBoxLayout()
         checks.setSpacing(20)
-        self.interested = QCheckBox("관심 있음")
-        self.applied = QCheckBox("지원 완료")
-        self.interested.clicked.connect(self.save)
+        self.applied = QCheckBox("지원 완료 (목록에서 초록 글씨로 표시)")
         self.applied.clicked.connect(self.save)
-        checks.addWidget(self.interested)
         checks.addWidget(self.applied)
         checks.addStretch(1)
         b.addLayout(checks)
@@ -158,7 +153,7 @@ class DetailPanel(QFrame):
         self.set_job(None)
 
     def set_job(self, job: Job | None) -> None:
-        """같은 공고를 다시 보여줄 때(조회 중 새로 고침) 아직 저장하지 않은 메모는 지우지 않는다."""
+        """공고를 보여 준다. 메모를 쓰는 중이면 메모 칸은 그대로 둔다."""
         typing = (job is not None and self.job is not None and job.key == self.job.key
                   and self.memo.toPlainText().strip() != self._loaded_memo)
         self.job = job
@@ -184,18 +179,17 @@ class DetailPanel(QFrame):
         self.fields["rating"].setText(rating_text(job) or "미조회")
         self.fields["commute"].setText(commute_text(job.commute) or "미조회")
         self.fields["keyword"].setText(job.field_name or "-")
-        self.interested.setChecked(job.interested)
         self.applied.setChecked(job.applied)
         if not typing:
             self.memo.setPlainText(job.memo)
             self._loaded_memo = job.memo.strip()
 
     def save(self) -> None:
-        """입력값이 바뀌었을 때만 저장한다 (모두 비면 저장 취소)."""
+        """바뀐 것이 있을 때만 지원 완료·메모를 저장한다 ('저장' 버튼으로 저장한 표시는 그대로)."""
         if not self.job:
             return
         job, memo = self.job, self.memo.toPlainText().strip()
-        values = (self.interested.isChecked(), self.applied.isChecked(), memo)
+        values = (job.interested, self.applied.isChecked(), memo)
         if (job.interested, job.applied, job.memo) == values:
             return
         saved = self.win.ctrl.set_record(job, *values)
@@ -207,9 +201,9 @@ class DetailPanel(QFrame):
         if self.job:
             webbrowser.open(self.job.url)
 
-    def open_blind(self):
+    def open_rating(self):
         if self.job:
-            webbrowser.open(self.win.ctrl.blind_url(self.job))
+            webbrowser.open(self.win.ctrl.rating_page(self.job))
 
     def open_route(self):
         if not self.job:
@@ -222,7 +216,9 @@ class DetailPanel(QFrame):
 
 
 class ListPage(QWidget):
-    """최신 공고·저장 공고 페이지의 공통 틀: 제목줄 + 도구줄 + (목록 | 상세)."""
+    """최신 공고·저장 공고의 공통 틀: 제목줄 + 도구줄 + (목록 | 상세).
+    버튼들은 맨 왼쪽 '선택' 칸에 체크한 공고를 대상으로 한다.
+    """
     which = "latest"
     heading = ""
     subtitle = ""
@@ -249,6 +245,8 @@ class ListPage(QWidget):
 
         tools = QHBoxLayout()
         tools.setSpacing(8)
+        self.all_btn = _button("전체 선택", self.toggle_all, tip="화면에 보이는 공고를 모두 선택하거나 모두 풉니다")
+        tools.addWidget(self.all_btn)
         self.search = QLineEdit()
         self.search.setObjectName("search")
         self.search.setPlaceholderText("회사·공고명·근무지 검색")
@@ -265,13 +263,15 @@ class ListPage(QWidget):
         tools.addStretch(1)
         self.count = _label("", "count")
         tools.addWidget(self.count)
-        tools.addWidget(_button("통근 조회", self.transit,
-                                tip="고른 공고(없으면 아직 조회하지 않은 위 10건)의 대중교통 시간을 조회합니다"))
-        tools.addWidget(_button("평점 조회", self.ratings,
-                                tip="고른 공고(없으면 목록 전체) 회사의 블라인드 평점을 다시 조회합니다"))
+        self.commute_btn = _button("통근 조회", self.commute,
+                                   tip="선택한 공고(없으면 아직 조회하지 않은 화면의 공고 전체)의 직선거리와 자동차 시간을 조회합니다")
+        self.rating_btn = _button("평점 조회", self.ratings,
+                                  tip="선택한 공고(없으면 화면의 공고 전체) 회사의 잡플래닛 평점을 다시 조회합니다")
+        tools.addWidget(self.commute_btn)
+        tools.addWidget(self.rating_btn)
         lay.addLayout(tools)
 
-        self.model = JobTableModel(self._toggle_later)
+        self.model = JobTableModel(self.on_checked)
         self.table = JobTableView(self.model, lambda job: webbrowser.open(job.url))
         self.table.selectionModel().selectionChanged.connect(self.on_select)
         self.detail = DetailPanel(win)
@@ -285,7 +285,6 @@ class ListPage(QWidget):
         self.body.addWidget(self.split, 1)
         lay.addLayout(self.body, 1)
 
-    # ---- 목록 ----
     def jobs_for_view(self, now: datetime) -> list[Job]:
         sort = SORTS[self.sort.currentText()]
         jobs = self.win.ctrl.view(self.which, "deadline" if sort == "rating" else sort,
@@ -308,57 +307,61 @@ class ListPage(QWidget):
         self.count.setText(text + (f" · 마감 지남 {expired}" if expired else ""))
         sel = self.table.selected_jobs()
         self.detail.set_job(sel[0] if sel else None)
+        self.on_checked()
 
     def on_select(self, *_):
-        self.detail.save()   # 다른 공고로 넘어가기 전에 메모 저장
+        self.detail.save()
         sel = self.table.selected_jobs()
         self.detail.set_job(sel[0] if sel else None)
 
-    def _toggle_later(self, job: Job) -> None:
-        # 체크 칸을 누른 그 순간에는 모델을 다시 만들지 않는다 (Qt가 처리를 마친 뒤 반영)
-        QTimer.singleShot(0, lambda: self.toggle(job))
+    def on_checked(self) -> None:
+        """체크가 바뀌면 버튼에 건수를, '전체 선택' 버튼에 다음 동작을 보여 준다."""
+        checked = self.model.checked_jobs()
+        n = len(checked)
+        for button, label in self.check_buttons():
+            button.setText(f"{label} ({n})" if n else label)
+        everything = bool(self.model.jobs) and n == len(self.model.jobs)
+        self.all_btn.setText("전체 해제" if everything else "전체 선택")
 
-    def toggle(self, job: Job) -> None:
-        """체크 칸 클릭. 저장 여부는 클릭한 순간의 상태로 판단한다."""
-        was_saved = job.saved
-        self.detail.save()
-        if not was_saved:
-            self.win.ctrl.set_record(job, True, job.applied, job.memo)
-            self.win.status(f"'{job.title[:25]}' 저장했습니다")
-            self.win.refresh()
-            return
-        if job.saved and (job.applied or job.memo):
-            if not dialogs.ask(self, "저장 취소", f"'{job.title[:30]}'의 지원 완료·메모 기록도 지워집니다. 저장을 취소할까요?"):
+    def check_buttons(self) -> list:
+        """(버튼, 기본 글자). 체크한 건수를 붙여 보여 줄 버튼들."""
+        return [(self.commute_btn, "통근 조회"), (self.rating_btn, "평점 조회")]
+
+    def toggle_all(self) -> None:
+        self.model.toggle_all()
+
+    def targets(self) -> list[Job]:
+        return self.model.checked_jobs()
+
+    def commute(self):
+        """체크한 공고는 다시 조회하고, 체크가 없으면 화면의 공고 중 아직 조회하지 않은 것 전체."""
+        checked = self.targets()
+        if checked:
+            jobs, note = checked, ""
+        else:
+            jobs, skipped = self.win.ctrl.drive_targets(self.table.visible_jobs())
+            if not jobs:
+                self.win.status("화면의 공고는 모두 조회했습니다. 다시 조회하려면 공고를 선택하세요.")
                 return
-        saved = self.win.ctrl.toggle_saved(job)
-        self.win.status(f"'{job.title[:25]}' {'저장했습니다' if saved else '저장을 취소했습니다'}")
-        self.win.refresh()
-
-    # ---- 조회 버튼 ----
-    def transit(self):
-        """고른 공고, 없으면 화면 위에서부터 아직 조회하지 않은 10건. 다시 누르면 그다음 10건."""
-        selected = self.table.selected_jobs()
-        candidates = selected or self.table.visible_jobs()
-        if not candidates:
-            return
-        jobs, skipped = self.win.ctrl.transit_targets(candidates, limit=None if selected else 10)
-        if not jobs:
-            self.win.status("모두 이미 조회한 공고입니다. (출발지를 바꾸면 다시 조회합니다)")
-            return
-        note = f" (이미 조회한 {skipped}건은 건너뜀)" if skipped else ""
-        self.win.run_bg(lambda: self.win.ctrl.fill_transit(jobs) + note, f"대중교통 {len(jobs)}건 조회 중…")
+            note = f" (이미 조회한 {skipped}건은 건너뜀)" if skipped else ""
+        self.win.run_bg(lambda: self.win.ctrl.fill_drive(jobs) + note, f"직선거리·자동차 시간 {len(jobs)}건 조회 중…")
 
     def ratings(self):
-        self.win.start_ratings(self.table.selected_jobs() or self.table.visible_jobs(), force=True)
+        """체크한 공고(없으면 화면 전체) 회사의 평점을 다시 조회한다."""
+        self.win.start_ratings(self.targets() or self.table.visible_jobs(), force=True)
 
 
 class LatestPage(ListPage):
+    """수집 시작·중지, '저장' 버튼, 진행 기록."""
     which = "latest"
     heading = "최신 공고"
-    subtitle = "'수집 시작'을 누르면 설정한 검색어로 잡코리아·사람인을 검색합니다. 결과는 프로그램을 끄면 사라지니, 남길 공고는 체크하세요."
+    subtitle = ("'수집 시작'을 누르면 설정한 검색어로 고른 채용 사이트를 검색합니다. "
+                "결과는 프로그램을 끄면 사라지니, 남길 공고는 체크하고 '저장'을 누르세요.")
 
     def __init__(self, win: "MainWindow"):
         super().__init__(win)
+        self.save_btn = _button("저장", self.save_checked, tip="맨 왼쪽 칸에 체크한 공고를 저장 공고에 넣습니다")
+        self.actions.addWidget(self.save_btn)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setFixedWidth(140)
@@ -385,13 +388,36 @@ class LatestPage(ListPage):
         vs.setSizes([620, 120])
         self.body.addWidget(vs, 1)
 
+    def check_buttons(self) -> list:
+        return [(self.save_btn, "저장"), *super().check_buttons()]
+
+    def save_checked(self) -> None:
+        """'저장' 버튼: 체크한 공고를 저장하고 결과를 팝업으로 알린다."""
+        jobs = self.targets()
+        if not jobs:
+            dialogs.info(self, "저장", "저장할 공고를 고르세요.\n맨 왼쪽 '선택' 칸에 체크하면 됩니다.")
+            return
+        self.detail.save()
+        added = self.win.ctrl.save_jobs(jobs)
+        already = len({j.key for j in jobs}) - added
+        if added:
+            text = f"저장되었습니다.\n{added}건을 저장 공고에 넣었습니다."
+            if already:
+                text += f"\n(이미 저장된 {already}건은 그대로 두었습니다)"
+        else:
+            text = "이미 저장된 공고입니다."
+        self.model.clear_checks()
+        self.win.refresh()
+        self.win.status(text.replace("\n", " "))
+        dialogs.info(self, "저장", text)
+
     def set_busy(self, busy: bool) -> None:
         self.start_btn.setEnabled(not busy)
         self.stop_btn.setEnabled(busy)
         self.progress.setVisible(busy)
 
     def write_log(self, text: str) -> None:
-        """진행 상황을 로그 칸과 logs/collect_날짜.log에 함께 남긴다."""
+        """진행 상황을 기록 칸과 logs/collect_날짜.log에 함께 남긴다."""
         line = f"{datetime.now():%H:%M:%S}  {text}"
         try:
             config.LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -403,25 +429,32 @@ class LatestPage(ListPage):
 
 
 class SavedPage(ListPage):
+    """저장 취소와 Excel 내보내기."""
     which = "saved"
     heading = "저장 공고"
-    subtitle = "체크하거나 관심·지원·메모를 남긴 공고입니다. 다시 실행해도 그대로 남아 있습니다."
+    subtitle = "'저장'을 누르거나 지원 완료·메모를 남긴 공고입니다. 지원 완료한 공고는 초록 글씨로 보입니다."
 
     def __init__(self, win: "MainWindow"):
         super().__init__(win)
-        self.actions.addWidget(_button("저장 취소", self.unsave, "danger"))
+        self.unsave_btn = _button("저장 취소", self.unsave, "danger", tip="맨 왼쪽 칸에 체크한 공고의 저장을 취소합니다")
+        self.actions.addWidget(self.unsave_btn)
         self.actions.addWidget(_button("Excel 내보내기", self.export, "primary"))
 
+    def check_buttons(self) -> list:
+        return [(self.unsave_btn, "저장 취소"), *super().check_buttons()]
+
     def unsave(self):
-        jobs = self.table.selected_jobs()
+        jobs = self.targets()
         if not jobs:
-            dialogs.info(self, "저장 취소", "저장을 취소할 공고를 목록에서 고르세요.")
+            dialogs.info(self, "저장 취소", "저장을 취소할 공고를 고르세요.\n맨 왼쪽 '선택' 칸에 체크하면 됩니다.")
             return
-        if not dialogs.ask(self, "저장 취소", f"{len(jobs)}건의 저장을 취소할까요?\n관심·지원·메모 기록도 함께 지워집니다."):
+        if not dialogs.ask(self, "저장 취소", f"{len(jobs)}건의 저장을 취소할까요?\n지원 완료·메모 기록도 함께 지워집니다."):
             return
         for job in jobs:
             self.win.ctrl.unsave(job)
+        self.model.clear_checks()
         self.win.refresh()
+        self.win.status(f"{len(jobs)}건의 저장을 취소했습니다.")
 
     def export(self):
         if not self.win.ctrl.saved:
@@ -435,7 +468,7 @@ class SavedPage(ListPage):
             path += ".xlsx"
         try:
             self.win.ctrl.export(path)
-        except OSError as e:   # 같은 이름의 파일이 Excel에 열려 있거나, 쓸 수 없는 폴더
+        except OSError as e:
             log_exception("Excel 내보내기", e)
             dialogs.error(self, "Excel", f"Excel 파일을 저장하지 못했습니다.\n{short(e)}\n\n"
                                          f"{hint(e) or '다른 폴더나 파일 이름으로 다시 저장해 보세요.'}")
@@ -444,8 +477,7 @@ class SavedPage(ListPage):
 
 
 class SettingsPage(QWidget):
-    """수집 조건, 카카오 API 키, 통근·평점 설정, 데이터 폴더."""
-
+    """검색 조건·카카오 키·통근·평점·데이터 설정. 저장하지 않고 떠나면 묻는다."""
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.setObjectName("page")
@@ -473,7 +505,6 @@ class SettingsPage(QWidget):
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
 
-        # 수집
         g = QGroupBox("수집")
         f = QFormLayout(g)
         f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -481,12 +512,12 @@ class SettingsPage(QWidget):
         f.setVerticalSpacing(10)
         src = QHBoxLayout()
         src.setSpacing(22)
-        self.src_jobkorea = QCheckBox("잡코리아")
-        self.src_saramin = QCheckBox("사람인")
-        self.src_jobkorea.setChecked("jobkorea" in s.sources)
-        self.src_saramin.setChecked("saramin" in s.sources)
-        src.addWidget(self.src_jobkorea)
-        src.addWidget(self.src_saramin)
+        self.src_boxes = {key: QCheckBox(SITE_NAMES[key]) for key in SCRAPERS}
+        for key, box in self.src_boxes.items():
+            box.setChecked(key in s.sources)
+            src.addWidget(box)
+        self.src_jobkorea, self.src_saramin = self.src_boxes["jobkorea"], self.src_boxes["saramin"]
+        self.src_incruit, self.src_catch = self.src_boxes["incruit"], self.src_boxes["catch"]
         src.addStretch(1)
         f.addRow("수집 사이트", src)
 
@@ -534,7 +565,6 @@ class SettingsPage(QWidget):
         f.addRow("수집 건수", cnt)
         col.addWidget(g)
 
-        # 통근
         g = QGroupBox("통근 (카카오 API)")
         f = QFormLayout(g)
         f.setHorizontalSpacing(18)
@@ -549,7 +579,7 @@ class SettingsPage(QWidget):
         self.key_toggle = _button("보기", self.toggle_key)
         keyrow.addWidget(self.key_toggle)
         keyrow.addWidget(_button("키 발급 방법", lambda: webbrowser.open("https://developers.kakao.com/console/app"),
-                                 "link", tip="developers.kakao.com → 내 애플리케이션 → 앱 키 → REST API 키"))
+                                 "link", tip="developers.kakao.com → 내 애플리케이션 → 앱 선택 → [앱] > [플랫폼 키] > REST API 키"))
         keyrow.addStretch(1)
         f.addRow("API 키", keyrow)
         self.key_state = _label("", "hint")
@@ -571,13 +601,12 @@ class SettingsPage(QWidget):
         mm.addWidget(_label("'최대 통근 시간 이내만' 필터 기준", "hint"))
         mm.addStretch(1)
         f.addRow("최대 통근 시간", mm)
-        self.auto_commute = QCheckBox("수집할 때 근무지까지 직선거리 계산 (대중교통 시간은 '통근 조회' 버튼으로)")
+        self.auto_commute = QCheckBox("수집할 때 모든 공고의 직선거리와 자동차 통근 시간을 계산 (끄면 '통근 조회'로 선택한 공고만)")
         self.auto_commute.setChecked(s.auto_commute)
         f.addRow("자동 계산", self.auto_commute)
         col.addWidget(g)
 
-        # 평점
-        g = QGroupBox("블라인드 평점")
+        g = QGroupBox("잡플래닛 평점")
         f = QFormLayout(g)
         f.setHorizontalSpacing(18)
         self.auto_rating = QCheckBox("수집할 때 함께 조회 (같은 회사는 한 번만, 시간이 조금 더 걸림)")
@@ -585,7 +614,6 @@ class SettingsPage(QWidget):
         f.addRow("자동 조회", self.auto_rating)
         col.addWidget(g)
 
-        # 데이터
         g = QGroupBox("데이터")
         f = QFormLayout(g)
         f.setHorizontalSpacing(18)
@@ -598,14 +626,13 @@ class SettingsPage(QWidget):
         dr.addWidget(_button("저장 공고 백업", self.backup_db, tip="jobs.db를 원하는 곳에 복사합니다"))
         dr.addStretch(1)
         f.addRow("", dr)
-        f.addRow("", _label("저장 공고·평점·설정은 jobs.db 한 파일에 저장됩니다. 최신 공고 목록과 대중교통 시간은 저장하지 않습니다.",
+        f.addRow("", _label("저장 공고·평점·설정은 jobs.db 한 파일에 저장됩니다. 최신 공고 목록과 자동차 통근 시간은 저장하지 않습니다.",
                             "hint", wrap=True))
         col.addWidget(g)
-        col.addWidget(_label("수집 범위: 잡코리아·사람인 공개 채용검색 · 마감 6개월 이내 국내 공고", "hint"))
+        col.addWidget(_label("수집 범위: 잡코리아·사람인·인크루트·캐치 공개 채용공고 · 마감 6개월 이내 국내 공고", "hint"))
         col.addStretch(1)
         self._baseline = self._snapshot()
 
-    # ---- 바뀐 값이 있는지 (다른 화면으로 갈 때 저장 여부를 묻는다) ----
     def _snapshot(self):
         return self.current(), self.api_key.text().strip().strip('"').strip("'")
 
@@ -615,8 +642,8 @@ class SettingsPage(QWidget):
     def reset(self) -> None:
         """저장하지 않은 입력을 버리고 저장된 설정으로 되돌린다."""
         s = self.win.ctrl.settings
-        self.src_jobkorea.setChecked("jobkorea" in s.sources)
-        self.src_saramin.setChecked("saramin" in s.sources)
+        for key, box in self.src_boxes.items():
+            box.setChecked(key in s.sources)
         self.kw_list.clear()
         self.kw_list.addItems(s.keywords)
         self.kw_entry.clear()
@@ -630,12 +657,11 @@ class SettingsPage(QWidget):
         self.auto_rating.setChecked(s.auto_rating)
         self._baseline = self._snapshot()
 
-    # ---- 카카오 API 키 ----
     def _show_key_state(self):
         if config.KAKAO_REST_API_KEY:
             self.key_state.setText(f"저장됨 (…{config.KAKAO_REST_API_KEY[-4:]})")
         else:
-            self.key_state.setText("키 없음 — 공고 수집과 평점은 되지만, 직선거리·대중교통 계산은 꺼집니다")
+            self.key_state.setText("키 없음 — 공고 수집과 평점은 되지만, 직선거리·자동차 시간 계산은 꺼집니다")
 
     def toggle_key(self):
         hidden = self.api_key.echoMode() == QLineEdit.EchoMode.Password
@@ -643,7 +669,7 @@ class SettingsPage(QWidget):
         self.key_toggle.setText("숨기기" if hidden else "보기")
 
     def save_key(self) -> bool:
-        """키가 바뀌었을 때만 저장하고 바로 적용한다."""
+        """키 칸의 값을 api_key.txt에 저장한다. 형식이 이상하면 안내하고 False."""
         key = self.api_key.text().strip().strip('"').strip("'")
         if key == config.KAKAO_REST_API_KEY:
             return True
@@ -655,11 +681,10 @@ class SettingsPage(QWidget):
         except OSError as e:
             dialogs.error(self, "설정", f"api_key.txt에 키를 저장하지 못했습니다: {e}")
             return False
-        self.win.ctrl.home = None   # 새 키로 출발지 좌표를 다시 구한다
+        self.win.ctrl.home = None
         self._show_key_state()
         return True
 
-    # ---- 검색어 ----
     def add_kw(self):
         text = self.kw_entry.text().strip()
         existing = [self.kw_list.item(i).text() for i in range(self.kw_list.count())]
@@ -671,7 +696,6 @@ class SettingsPage(QWidget):
         for item in self.kw_list.selectedItems():
             self.kw_list.takeItem(self.kw_list.row(item))
 
-    # ---- 데이터 폴더 ----
     def open_data_dir(self):
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.DATA_DIR)))
@@ -684,7 +708,7 @@ class SettingsPage(QWidget):
         try:
             dest = sqlite3.connect(path)
             try:
-                self.win.ctrl.storage.conn.backup(dest)   # 쓰는 중이어도 안전하게 복사
+                self.win.ctrl.storage.conn.backup(dest)
             finally:
                 dest.close()
         except (OSError, sqlite3.Error) as e:
@@ -695,9 +719,8 @@ class SettingsPage(QWidget):
         dialogs.info(self, "백업", f"저장 공고를 백업했습니다.\n{path}\n\n되돌리려면 프로그램을 끄고 이 파일을 "
                                    f"{config.DATA_DIR}\\jobs.db 로 복사하세요.")
 
-    # ---- 저장 ----
     def current(self) -> UiSettings:
-        sources = [k for k, box in (("jobkorea", self.src_jobkorea), ("saramin", self.src_saramin)) if box.isChecked()]
+        sources = [k for k, box in self.src_boxes.items() if box.isChecked()]
         return UiSettings(keywords=[self.kw_list.item(i).text() for i in range(self.kw_list.count())],
                           sources=sources,
                           regions=self.region_field.regions(),
@@ -706,7 +729,7 @@ class SettingsPage(QWidget):
                           home_address=self.home.text().strip(), max_commute_min=self.max_min.value())
 
     def save(self, notify: bool = True) -> bool:
-        """'설정 저장' 버튼이면 완료 안내를 띄우고, 수집 시작 때는 조용히 저장한다."""
+        """설정 저장. '설정 저장' 버튼이면 완료를 알리고, 수집 시작 때는 조용히 저장한다."""
         if not self.save_key():
             return False
         errors = self.win.ctrl.save_settings(self.current())
@@ -719,4 +742,3 @@ class SettingsPage(QWidget):
             dialogs.info(self, "설정", "저장되었습니다.")
         self.win.refresh()
         return True
-

@@ -1,8 +1,7 @@
-"""공고 목록 표: 모델(JobTableModel)과 표(JobTableView).
+"""공고 목록 표.
 
-- 맨 왼쪽 칸의 체크를 누르면 저장/저장 취소, 다른 칸을 두 번 누르면 원문을 연다.
-- 목록 아래 빈 곳을 누르면 선택이 풀린다 (그러면 '통근 조회'·'평점 조회'가 화면의 공고 전체를 대상으로 한다).
-- 저장한 공고는 파란 글씨, 마감이 지난 공고는 회색 글씨.
+맨 왼쪽 '선택' 칸은 버튼('저장'·'통근 조회'·'평점 조회')의 대상을 고르는 체크다. 줄을 누르면 상세 칸에 보인다.
+글씨 색: 지원 완료 초록(마감이 지나도) > 마감 지남 회색 > 저장 파랑.
 """
 from __future__ import annotations
 
@@ -20,15 +19,13 @@ from qtui import theme
 RATING_TEXT = {"no_match": "기업 확인 필요", "no_review": "리뷰 없음", "failed": "조회 실패", "pending": ""}
 GEO_TEXT = {"address": "상세 주소", "place": "회사명 검색", "district": "시·구 단위(대략)"}
 
-# (칸 이름, 제목, 처음 폭)
-# 출처·경력·학력·주소는 오른쪽 상세 패널에 보여 준다 (표는 비교에 필요한 칸만)
-COLUMNS = [("mark", "저장", 46), ("dday", "D-day", 58), ("deadline", "마감", 92), ("company", "회사", 132),
+COLUMNS = [("mark", "선택", 46), ("dday", "D-day", 58), ("deadline", "마감", 92), ("company", "회사", 132),
            ("title", "공고명", 260), ("location", "근무지", 104), ("rating", "평점", 92), ("commute", "통근", 118)]
 COL = {name: i for i, (name, _, _) in enumerate(COLUMNS)}
 
 
 def rating_text(job: Job) -> str:
-    """'4.1 (10)', 조회 실패 시 이전 평점에 '(갱신 실패)', 평점이 없으면 상태 문구."""
+    """'4.1 (10)', 조회에 실패하면 이전 평점에 '(갱신 실패)', 평점이 없으면 상태 문구."""
     r = job.rating
     if not r:
         return ""
@@ -39,25 +36,26 @@ def rating_text(job: Job) -> str:
 
 
 class JobTableModel(QAbstractTableModel):
-    def __init__(self, on_toggle: Callable[[Job], None]):
+    """표의 자료. 체크한 공고는 키로 기억해 검색으로 잠깐 숨겨도 유지된다."""
+    def __init__(self, on_check: Callable[[], None] = lambda: None):
         super().__init__()
         self.jobs: list[Job] = []
         self.now = datetime.now()
-        self.on_toggle = on_toggle
+        self.checked: set = set()
+        self.on_check = on_check
 
     def set_jobs(self, jobs: list[Job], now: datetime) -> None:
         self.beginResetModel()
         self.jobs, self.now = list(jobs), now
         self.endResetModel()
 
-    # ---- Qt 모델 기본 ----
-    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802 (Qt 이름 규칙)
+    def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.jobs)
 
-    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: N802
+    def columnCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(COLUMNS)
 
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
             return COLUMNS[section][1]
         return None
@@ -88,8 +86,10 @@ class JobTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return self.text(job, col)
         if role == Qt.ItemDataRole.CheckStateRole and col == COL["mark"]:
-            return Qt.CheckState.Checked if job.saved else Qt.CheckState.Unchecked
+            return Qt.CheckState.Checked if job.key in self.checked else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.ForegroundRole:
+            if job.applied:
+                return QColor(theme.APPLIED)
             if job.is_expired(self.now):
                 return QColor(theme.EXPIRED)
             if job.saved:
@@ -107,16 +107,44 @@ class JobTableModel(QAbstractTableModel):
             return f"{job.company}\n{job.title}\n{job.source_label} · {job.career or '경력 확인 필요'}\n(두 번 누르면 원문 열기)"
         return None
 
-    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):  # noqa: N802
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
         if role == Qt.ItemDataRole.CheckStateRole and index.column() == COL["mark"]:
-            self.on_toggle(self.jobs[index.row()])   # 실제 저장·새로 고침은 화면 쪽에서
+            key = self.jobs[index.row()].key
+            if Qt.CheckState(value) == Qt.CheckState.Checked:
+                self.checked.add(key)
+            else:
+                self.checked.discard(key)
+            self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole])
+            self.on_check()
             return True
         return False
 
+    def checked_jobs(self) -> list[Job]:
+        """화면에 보이는 공고 중 체크한 것 (화면 순서)."""
+        return [j for j in self.jobs if j.key in self.checked]
+
+    def set_all_checked(self, on: bool) -> None:
+        keys = {j.key for j in self.jobs}
+        self.checked = (self.checked | keys) if on else (self.checked - keys)
+        self._mark_changed()
+
+    def toggle_all(self) -> None:
+        """보이는 공고가 모두 체크돼 있으면 모두 풀고, 아니면 모두 체크한다."""
+        self.set_all_checked(not (self.jobs and all(j.key in self.checked for j in self.jobs)))
+
+    def clear_checks(self) -> None:
+        self.checked.clear()
+        self._mark_changed()
+
+    def _mark_changed(self) -> None:
+        if self.jobs:
+            self.dataChanged.emit(self.index(0, COL["mark"]), self.index(len(self.jobs) - 1, COL["mark"]),
+                                  [Qt.ItemDataRole.CheckStateRole])
+        self.on_check()
+
 
 class JobTableView(QTableView):
-    """빈 곳을 누르면 선택 해제, 두 번 누르면 원문 열기(체크 칸 제외)."""
-
+    """빈 곳을 누르면 선택 해제, 두 번 누르면 원문, '선택' 칸 제목을 누르면 모두 체크/해제."""
     def __init__(self, model: JobTableModel, on_open: Callable[[Job], None]):
         super().__init__()
         self.setModel(model)
@@ -135,9 +163,11 @@ class JobTableView(QTableView):
         for i, (name, _, width) in enumerate(COLUMNS):
             self.setColumnWidth(i, width)
         header.setSectionResizeMode(COL["title"], QHeaderView.ResizeMode.Stretch)
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(lambda col: model.toggle_all() if col == COL["mark"] else None)
         self.doubleClicked.connect(self._double)
 
-    def mousePressEvent(self, event):  # noqa: N802
+    def mousePressEvent(self, event):
         if not self.indexAt(event.position().toPoint()).isValid():
             self.clearSelection()
             return
@@ -155,7 +185,7 @@ class JobTableView(QTableView):
         return list(self.model().jobs)
 
     def select_keys(self, keys: set) -> None:
-        """새로 고침 뒤에도 같은 공고를 다시 선택한다."""
+        """새로 고침 뒤에도 같은 공고를 다시 고른다."""
         sm = self.selectionModel()
         for r, job in enumerate(self.model().jobs):
             if job.key in keys:

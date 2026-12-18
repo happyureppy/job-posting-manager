@@ -1,5 +1,4 @@
-"""Qt 화면 스타일 (QSS: CSS와 거의 같은 문법). 색은 파란색 하나를 강조색으로 쓴다."""
-
+"""파란색 한 가지와 흰 바탕의 화면 스타일. Windows 다크 모드에서도 밝은 화면을 유지한다."""
 BLUE = "#1E5AA8"
 BLUE_DARK = "#174A8C"
 BLUE_SOFT = "#E8F0FA"
@@ -8,6 +7,7 @@ MUTED = "#6B7280"
 LINE = "#E3E6EA"
 BG = "#F6F7F9"
 EXPIRED = "#A0A4AB"
+APPLIED = "#1E8E3E"
 DANGER = "#C0392B"
 
 QSS = f"""
@@ -18,7 +18,6 @@ QSS = f"""
 }}
 QMainWindow, QWidget#page {{ background: {BG}; }}
 
-/* 왼쪽 메뉴 */
 QListWidget#nav {{
     background: #FFFFFF; border: none; border-right: 1px solid {LINE};
     padding: 12px 8px; outline: 0;
@@ -29,13 +28,11 @@ QListWidget#nav::item:selected {{ background: {BLUE_SOFT}; color: {BLUE}; font-w
 QLabel#brand {{ font-size: 12pt; font-weight: 700; color: {BLUE}; padding: 16px 16px 4px 16px; background: #FFFFFF; }}
 QLabel#version {{ color: {MUTED}; font-size: 8.5pt; padding: 0 16px 8px 16px; background: #FFFFFF; }}
 
-/* 카드 */
 QFrame#card {{ background: #FFFFFF; border: 1px solid {LINE}; border-radius: 10px; }}
 QLabel#pageTitle {{ font-size: 15pt; font-weight: 700; }}
 QLabel#muted, QLabel#hint {{ color: {MUTED}; }}
 QLabel#count {{ color: {MUTED}; font-weight: 700; }}
 
-/* 버튼 */
 QPushButton {{
     background: #FFFFFF; border: 1px solid {LINE}; border-radius: 7px;
     padding: 6px 14px; min-height: 18px;
@@ -49,7 +46,6 @@ QPushButton#danger:hover {{ border-color: {DANGER}; color: {DANGER}; }}
 QPushButton#link {{ border: none; background: transparent; color: {BLUE}; padding: 2px 4px; text-align: left; }}
 QPushButton#link:hover {{ text-decoration: underline; }}
 
-/* 입력 */
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QListWidget#keywords {{
     background: #FFFFFF; border: 1px solid {LINE}; border-radius: 7px; padding: 5px 8px;
     selection-background-color: {BLUE_SOFT}; selection-color: {TEXT};
@@ -63,7 +59,6 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid #B8BCC2; bo
 QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; }}
 QCheckBox::indicator:hover {{ border-color: {BLUE}; }}
 
-/* 공고 표 */
 QTableView {{
     background: #FFFFFF; border: 1px solid {LINE}; border-radius: 10px;
     gridline-color: transparent; selection-background-color: {BLUE_SOFT}; selection-color: {TEXT};
@@ -75,7 +70,6 @@ QHeaderView::section {{
     border-bottom: 1px solid {LINE}; padding: 7px 6px;
 }}
 
-/* 진행 표시, 로그, 상태줄 */
 QProgressBar {{ border: none; background: {BLUE_SOFT}; border-radius: 3px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {BLUE}; border-radius: 3px; }}
 QPlainTextEdit#log {{ font-family: "Consolas", "D2Coding", monospace; font-size: 9pt; color: #3A3F45; background: #FFFFFF; }}
@@ -89,7 +83,6 @@ QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 4px; color
 QGroupBox QLabel, QGroupBox QCheckBox {{ font-weight: 400; }}
 QScrollArea {{ border: none; background: transparent; }}
 
-/* 드롭다운 목록·메뉴·툴팁: Windows 다크 모드에서도 밝게 */
 QComboBox QAbstractItemView {{
     background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; outline: 0; padding: 4px;
 }}
@@ -102,7 +95,6 @@ QMenu::item {{ padding: 5px 18px; }}
 QMenu::item:selected {{ background: {BLUE_SOFT}; color: {BLUE}; }}
 QToolTip {{ background: #FFFFFF; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
 
-/* 탭·팝업 */
 QDialog {{ background: {BG}; }}
 QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 10px; background: #FFFFFF; top: -1px; }}
 QTabBar::tab {{
@@ -113,7 +105,6 @@ QTabBar::tab:selected {{ background: #FFFFFF; color: {BLUE}; font-weight: 700; b
 QTabBar::tab:hover {{ color: {BLUE}; }}
 
 QTabWidget QScrollArea, QTabWidget QScrollArea > QWidget > QWidget {{ background: #FFFFFF; }}
-/* 지역 선택 */
 QPushButton#regionChip {{ min-width: 46px; padding: 5px 4px; }}
 QPushButton#regionChip:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 700; }}
 QPushButton#regionChip[partial="true"] {{ background: {BLUE_SOFT}; border-color: {BLUE}; color: {BLUE}; font-weight: 700; }}
@@ -121,7 +112,6 @@ QWidget#mapCard {{ background: #FFFFFF; border: 1px solid {LINE}; border-radius:
 QScrollArea#chipScroll, QScrollArea#chipScroll > QWidget > QWidget {{ background: #FFFFFF; border: none; }}
 QLabel#regionSummary {{ font-weight: 700; color: {BLUE}; font-size: 10.5pt; }}
 
-/* 사용법 */
 QLabel#stepNum {{ background: {BLUE}; color: #FFFFFF; border-radius: 14px; font-weight: 700; }}
 QLabel#stepHead {{ font-weight: 700; font-size: 10.5pt; }}
 QWidget#guideBody {{ background: #FFFFFF; }}
@@ -130,7 +120,6 @@ QPushButton#navLink {{
 }}
 QPushButton#navLink:hover {{ color: {BLUE}; }}
 
-/* 상세 패널 */
 QLabel#detailTitle {{ font-size: 12.5pt; font-weight: 700; }}
 QLabel#detailCompany {{ color: {BLUE}; font-weight: 700; }}
 QLabel#chip {{ background: {BLUE_SOFT}; color: {BLUE}; border-radius: 9px; padding: 2px 9px; font-weight: 700; }}
@@ -138,10 +127,8 @@ QLabel#chipMuted {{ background: #EEF0F2; color: {MUTED}; border-radius: 9px; pad
 QLabel#fieldName {{ color: {MUTED}; }}
 """
 
-# ---- 화살표·체크 표시 ----
-# QSS는 그림 파일 경로로만 받으므로, 실행할 때 Qt로 작은 PNG를 그려 임시 폴더에 둔다
-# (SVG는 exe에 이미지 플러그인을 따로 넣어야 해서 PNG를 쓴다). QApplication을 만든 뒤에 불러야 한다.
 def _draw(out: str, kind: str, color: str, size: int = 24) -> None:
+    """체크·화살표 그림을 PNG로 그린다 (이미지 플러그인 없이 exe에서도 보이게)."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
     img = QImage(size, size, QImage.Format.Format_ARGB32)
@@ -176,10 +163,10 @@ def _icon_dir():
 
 
 def stylesheet() -> str:
-    """QSS + 화살표·체크 그림 규칙. 그림 파일을 못 만들면 그림 없이 기본 QSS만."""
+    """QSS와 체크·화살표 그림 규칙. 그림을 못 만들면 기본 QSS만."""
     try:
         d = _icon_dir()
-    except Exception:  # noqa: BLE001 - 그림이 없어도 화면은 뜬다
+    except Exception:
         return QSS
     return QSS + f"""
 QComboBox::drop-down {{ border: none; width: 24px; }}
@@ -200,7 +187,7 @@ QTableView::indicator:hover {{ border-color: {BLUE}; }}
 
 
 def light_palette():
-    """Windows가 다크 모드여도 프로그램은 항상 밝은 색으로 (QSS가 칠하지 않는 곳까지)."""
+    """다크 모드 설정과 상관없이 쓰는 밝은 색 팔레트."""
     from PySide6.QtGui import QColor, QPalette
     pal = QPalette()
     roles = {

@@ -1,6 +1,5 @@
 """화면 뒤의 동작 규칙: 설정, 수집 결과 반영, 저장, 통근, 평점, 내보내기.
-
-화면(qtui/)은 Controller의 메서드만 부르고, 화면 없이도 테스트할 수 있다.
+화면(qtui)은 Controller의 메서드만 부르므로 화면 없이도 테스트할 수 있다.
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from typing import Optional
 from urllib.parse import quote
 
 import config
-from commute import STATUS_TEXT, Locator, fill_straight, fill_transit
+from commute import STATUS_TEXT, Locator, fill_drive, fill_straight
 from export import export_xlsx
 from filters import sort_jobs
 from kakao_api import KakaoClient
@@ -22,20 +21,21 @@ from storage import Storage
 
 @dataclass
 class UiSettings:
+    """설정 화면의 값 (jobs.db의 settings 표에 저장)."""
     keywords: list[str] = field(default_factory=lambda: list(config.DEFAULT_KEYWORDS))
     sources: list[str] = field(default_factory=lambda: list(SCRAPERS))
     regions: list[str] = field(default_factory=list)
     career: str = "전체"
     target_count: int = config.TARGET_COUNT
-    auto_rating: bool = True         # 수집할 때 블라인드 평점도 함께 수집
-    auto_commute: bool = True        # 수집할 때 근무지 위치·직선거리 계산 (끄면 카카오 API를 부르지 않음)
+    auto_rating: bool = True
+    auto_commute: bool = True
     home_address: str = ""
     max_commute_min: int = 60
 
     def to_collect(self) -> CollectSettings:
         return CollectSettings(keywords=list(self.keywords), sources=list(self.sources),
                                regions=list(self.regions), career=self.career,
-                               target_count=self.target_count, with_blind=self.auto_rating)
+                               target_count=self.target_count, with_rating=self.auto_rating)
 
     def validate(self) -> list[str]:
         errors = self.to_collect().validate()
@@ -45,22 +45,20 @@ class UiSettings:
 
 
 class Controller:
+    """최신 공고(이번 실행)와 저장 공고(jobs.db)를 들고 화면의 요청을 처리한다."""
     def __init__(self, storage: Optional[Storage] = None, client: Optional[KakaoClient] = None):
         self.storage = storage or Storage()
         self.client = client or KakaoClient()
         self.locator = Locator(self.client)
-        self.latest: list[Job] = []           # 이번 실행의 수집 결과 (파일로 저장하지 않음)
+        self.latest: list[Job] = []
         self.saved: list[Job] = self.storage.load_saved()
         self.settings = self.load_settings()
-        self.home: Optional[Geo] = None        # 출발지 좌표 (출발지·키가 바뀌면 None으로 두고 다시 구함)
-        self.ratings: dict = {}                # 이번 실행에서 조회한 회사별 평점 (회사명 → Company)
-        # 이번 실행에서 대중교통까지 조회한 공고 (공고 키 → (좌표, 통근)). 파일로 저장하지 않으며,
-        # 다시 수집하거나 저장 목록을 새로 읽어도 같은 공고를 다시 조회하지 않게 붙여 준다.
-        self.transit_done: dict = {}
+        self.home: Optional[Geo] = None
+        self.ratings: dict = {}
+        self.drive_done: dict = {}
 
-    # ---------- 설정 ----------
     def load_settings(self) -> UiSettings:
-        """저장된 설정을 불러온다. 값의 형식이 기본값과 다르면(깨진 값) 기본값을 쓴다."""
+        """저장된 설정을 읽는다. 형식이 다른 값은 기본값으로 두고, 새로 추가된 수집 사이트는 한 번 켜 준다."""
         s = UiSettings()
         for name in s.__dataclass_fields__:
             value = self.storage.get_setting(name)
@@ -70,9 +68,17 @@ class Controller:
             if isinstance(value, list) and not all(isinstance(v, str) for v in value):
                 continue
             setattr(s, name, value)
+        # 이전 버전 설정에는 없던 수집 사이트는 한 번 켜 준다
+        known = self.storage.get_setting("known_sources")
+        if self.storage.get_setting("sources") is not None:
+            known = known if isinstance(known, list) else ["jobkorea", "saramin"]
+            s.sources += [x for x in SCRAPERS if x not in known and x not in s.sources]
+        if known != list(SCRAPERS):
+            self.storage.set_setting("known_sources", list(SCRAPERS))
         return s
 
     def save_settings(self, s: UiSettings) -> list[str]:
+        """설정을 검사한 뒤 저장한다. 문제가 있으면 오류 문구 목록을 돌려준다."""
         errors = s.validate()
         if errors:
             return errors
@@ -80,58 +86,65 @@ class Controller:
             self.storage.set_setting(name, getattr(s, name))
         if s.home_address != self.settings.home_address:
             self.home = None
-            self.clear_commute()   # 예전 출발지 기준 거리·시간은 지운다 (다음 계산 때 새 출발지로)
+            self.clear_commute()
         self.settings = s
         return []
 
-    # ---------- 수집 결과 ----------
     def accept_results(self, jobs: list[Job]) -> None:
-        """수집 결과를 받는다. 이미 저장한 공고는 사용자 기록을 되살리고 DB의 수집 항목을 갱신한다."""
+        """새 수집 결과를 최신 공고로 받고, 저장 공고·평점·이번 실행의 자동차 시간을 이어 붙인다."""
         self.latest = jobs
-        fetched = {j.company: j.rating for j in jobs if j.company and j.rating}   # 수집 중에 모은 평점
+        fetched = {j.company: j.rating for j in jobs if j.company and j.rating}
         for name, rating in fetched.items():
             self.apply_rating(name, rating)
         for job in jobs:
             if job.rating is None and job.company in self.ratings:
                 job.rating = self.ratings[job.company]
-            self._attach_transit(job)
+            self._attach_drive(job)
             self.storage.refresh_collected(job)
         self.saved = self.storage.load_saved()
         for saved in self.saved:
-            self._attach_transit(saved)
+            self._attach_drive(saved)
 
-    def _attach_transit(self, job: Job) -> None:
-        """이번 실행에서 대중교통을 조회한 공고면 그 결과를 붙인다."""
-        if job.key in self.transit_done:
-            geo, commute = self.transit_done[job.key]
+    def _attach_drive(self, job: Job) -> None:
+        """이번 실행에서 자동차 시간을 조회한 공고면 그 결과를 붙인다."""
+        if job.key in self.drive_done:
+            geo, commute = self.drive_done[job.key]
             job.geo, job.commute = job.geo or geo, commute
 
-    # ---------- 사용자 기록 ----------
     def set_record(self, job: Job, interested: bool, applied: bool, memo: str) -> bool:
-        """관심·지원·메모 변경을 바로 저장한다. 모두 비면 저장 취소. 저장됐는지를 돌려준다."""
+        """저장 표시·지원 완료·메모를 바로 저장한다. 모두 비면 저장 취소. 저장됐는지를 돌려준다."""
         job.interested, job.applied, job.memo = interested, applied, memo.strip()
         saved = self.storage.save_user_record(job)
         self._sync(job)
         return saved
 
-    def toggle_saved(self, job: Job) -> bool:
-        """목록의 ☐/☑ 클릭: 저장 안 된 공고는 '관심'으로 저장하고, 저장된 공고는 저장을 취소한다."""
-        if job.saved:
-            self.unsave(job)
-            return False
-        return self.set_record(job, True, job.applied, job.memo)
+    def save_jobs(self, jobs: list[Job]) -> int:
+        """'저장' 버튼: 고른 공고를 저장한다. 이미 저장된 공고는 그대로 둔다. 새로 저장한 건수."""
+        new = [j for j in dict((j.key, j) for j in jobs).values() if not j.saved]
+        for job in new:
+            job.interested, job.memo = True, job.memo.strip()
+            self.storage.save_user_record(job)
+        if new:
+            self._sync(new[0])
+            for job in new[1:]:
+                self._sync_latest(job)
+        return len(new)
 
     def unsave(self, job: Job) -> None:
         self.storage.unsave(job.key)
         job.interested, job.applied, job.memo, job.saved = False, False, "", False
         self._sync(job)
 
-    def _sync(self, job: Job) -> None:
-        """두 목록의 같은 공고가 같은 기록을 보이게 하고, 저장 목록에 이번 실행의 통근·평점을 붙인다."""
+    def _sync_latest(self, job: Job) -> None:
+        """최신 목록에 같은 공고가 따로 있으면 같은 기록을 보이게 한다."""
         for other in self.latest:
             if other.key == job.key and other is not job:
                 other.interested, other.applied, other.memo, other.saved = (
                     job.interested, job.applied, job.memo, job.saved)
+
+    def _sync(self, job: Job) -> None:
+        """두 목록의 기록을 맞추고, 저장 목록에 이번 실행의 통근·평점을 붙인다."""
+        self._sync_latest(job)
         self.saved = self.storage.load_saved()
         live = {j.key: j for j in self.latest}
         for saved in self.saved:
@@ -141,27 +154,24 @@ class Controller:
                 saved.geo = current.geo
                 saved.rating = current.rating or saved.rating
             else:
-                self._attach_transit(saved)
+                self._attach_drive(saved)
 
-    # ---------- 보기 ----------
     def view(self, which: str, sort_key: str = "deadline", only_within_commute: bool = False,
              now: Optional[datetime] = None) -> list[Job]:
-        """which: latest | saved. only_within_commute면 대중교통 시간이 최대 통근 시간을 넘는 공고를 뺀다."""
+        """화면에 보일 목록. only_within_commute면 자동차 시간이 최대 통근 시간을 넘는 공고를 뺀다."""
         jobs = self.latest if which == "latest" else self.saved
         if only_within_commute and self.settings.max_commute_min:
             limit = self.settings.max_commute_min
-            # 소요시간을 모르는 공고는 빼지 않는다
-            jobs = [j for j in jobs if not (j.commute and j.commute.transit_min is not None
-                                            and j.commute.transit_min > limit)]
+            jobs = [j for j in jobs if not (j.commute and j.commute.drive_min is not None
+                                            and j.commute.drive_min > limit)]
         return sort_jobs(list(jobs), sort_key, now=now or datetime.now())
 
-    # ---------- 통근 ----------
     def ensure_home(self) -> tuple[Optional[Geo], str]:
-        """출발지 좌표와 오류 문구. 좌표는 한 번 구하면 다시 묻지 않는다."""
+        """출발지 좌표 (처음 한 번만 찾는다). 못 찾으면 (None, 오류 문구)."""
         if not self.settings.home_address.strip():
-            return None, "설정 탭에서 출발지를 입력하세요."
+            return None, "설정에서 출발지를 입력하세요."
         if not config.KAKAO_REST_API_KEY:
-            return None, "카카오 API 키가 없습니다. 설정 탭에서 키를 입력하고 '설정 저장'을 누르세요."
+            return None, "카카오 API 키가 없습니다. 설정에서 키를 입력하고 '설정 저장'을 누르세요."
         if self.home is None:
             try:
                 self.home = self.locator.locate_home(self.settings.home_address)
@@ -171,55 +181,50 @@ class Controller:
                 return None, f"출발지 '{self.settings.home_address}'를 찾지 못했습니다."
         return self.home, ""
 
-    def fill_straight(self, jobs: list[Job]) -> str:
-        """근무지 위치와 직선거리를 채운다. 문제가 있으면 오류 문구를 돌려준다."""
-        self.locator.reset()   # 계산할 때마다 새로 시도 (지난번 실패로 막아 둔 것을 풂)
-        home, err = self.ensure_home()
-        if not home:
-            return err
-        fill_straight(jobs, home, self.locator)
-        if self.locator.blocked:
-            return f"근무지 위치 찾기를 중간에 멈췄습니다 ({STATUS_TEXT.get(self.locator.blocked, self.locator.blocked)}). 키·인터넷 연결을 확인하세요."
-        return ""
-
     def clear_commute(self) -> None:
-        """출발지가 바뀌면 두 목록의 통근 결과를 지운다. (근무지 좌표는 그대로 두어 다시 찾지 않는다)"""
+        """출발지가 바뀌면 통근 결과를 지운다 (근무지 좌표는 그대로 둔다)."""
         for job in self.latest + self.saved:
             job.commute = None
-        self.transit_done.clear()
+        self.drive_done.clear()
 
     @staticmethod
-    def needs_transit(job: Job) -> bool:
-        """아직 대중교통을 조회하지 않은 공고인지. 이미 시간을 구했거나, 다시 물어도 결과가 같은
-        '경로 없음'·'주소 확인 불가'는 건너뛴다. (조회 실패·한도 초과·키 없음은 다시 시도)"""
+    def needs_drive(job: Job) -> bool:
+        """아직 자동차 시간을 조회하지 않은 공고인지 ('경로 없음'·'주소 확인 불가'는 다시 묻지 않음)."""
         c = job.commute
         if c is None:
             return True
-        return c.transit_min is None and c.status not in ("no_route", "no_address")
+        return c.drive_min is None and c.status not in ("no_route", "no_address")
 
-    def transit_targets(self, jobs: list[Job], limit: Optional[int] = None) -> tuple[list[Job], int]:
-        """(조회할 공고, 이미 조회해서 건너뛴 수). limit이 있으면 아직 조회하지 않은 공고 중 앞에서부터 그만큼."""
-        todo = [j for j in jobs if self.needs_transit(j)]
+    def drive_targets(self, jobs: list[Job], limit: Optional[int] = None) -> tuple[list[Job], int]:
+        """(조회할 공고, 이미 조회해서 건너뛴 수)."""
+        todo = [j for j in jobs if self.needs_drive(j)]
         skipped = len(jobs) - len(todo)
         return (todo[:limit] if limit else todo), skipped
 
-    def fill_transit(self, jobs: list[Job]) -> str:
-        """대중교통 소요시간을 조회하고 결과 문구를 돌려준다."""
+    def fill_drive(self, jobs: list[Job]) -> str:
+        """직선거리와 자동차 시간을 채우고 결과 문구를 돌려준다."""
         self.locator.reset()
         home, err = self.ensure_home()
         if not home:
             return err
-        fill_straight(jobs, home, self.locator)   # 좌표가 있는 공고는 API 없이 거리만 다시 계산
-        fill_transit(jobs, home, self.client)
+        fill_straight(jobs, home, self.locator)
+        stopped = fill_drive(jobs, home, self.client)
         for job in jobs:
-            if job.commute and not self.needs_transit(job):
-                self.transit_done[job.key] = (job.geo, job.commute)
+            if job.commute and not self.needs_drive(job):
+                self.drive_done[job.key] = (job.geo, job.commute)
+        ok = sum(1 for j in jobs if j.commute and j.commute.drive_min is not None)
         used = self.client.counter.used_today()
-        return f"대중교통 {len(jobs)}건 조회 · 오늘 사용 {used}/{self.client.counter.limit}건"
+        msg = f"자동차 시간 {ok}/{len(jobs)}건 · 오늘 길찾기 사용 {used:,}/{self.client.counter.limit:,}건"
+        if self.locator.blocked:
+            msg += f" · 근무지 위치 찾기 중단({STATUS_TEXT.get(self.locator.blocked, self.locator.blocked)})"
+        if stopped == "auth":
+            msg += " · 키 권한 문제로 길찾기를 멈췄습니다. 카카오 디벨로퍼스에서 REST API 키와 카카오맵 사용 설정을 확인하세요"
+        elif stopped:
+            msg += f" · {STATUS_TEXT.get(stopped, stopped)}로 남은 공고는 멈췄습니다"
+        return msg
 
-    # ---------- 평점 ----------
     def rating_targets(self, jobs: list[Job], force: bool = False) -> list[str]:
-        """조회할 회사명(중복 없이). force=False면 이번 실행에서 이미 조회한 회사는 건너뛴다."""
+        """평점을 조회할 회사명 (중복 없이). force=False면 이번 실행에서 조회한 회사는 건너뛴다."""
         names = []
         for j in jobs:
             if not j.company or j.company in names:
@@ -230,8 +235,7 @@ class Controller:
         return names
 
     def apply_rating(self, name: str, result) -> None:
-        """한 회사의 조회 결과를 두 목록에 반영하고, 저장 공고의 기업이면 DB에도 남긴다.
-        실패한 조회는 이전에 성공한 평점을 지우지 않는다."""
+        """한 회사의 평점을 두 목록에 반영하고, 저장 공고의 회사면 DB에도 남긴다. 실패한 조회는 이전 평점을 지우지 않는다."""
         prev = self.ratings.get(name) or self.storage.company_rating(name)
         if result.rating_status != "ok" and prev and prev.rating is not None:
             prev.rating_status = result.rating_status
@@ -242,23 +246,22 @@ class Controller:
             if j.company == name:
                 j.rating = result
 
-    # ---------- 링크 ----------
     def route_url(self, job: Job) -> Optional[str]:
-        """카카오맵 길찾기 링크. 출발지·근무지 좌표를 모르면 None."""
+        """카카오맵 자동차 길찾기 링크 (통근 계산과 같은 좌표). 좌표를 모르면 None."""
         if not (self.home and job.geo):
             return None
-        return (f"https://map.kakao.com/link/from/{quote('출발지')},{self.home.lat},{self.home.lng}"
-                f"/to/{quote(job.company or '근무지')},{job.geo.lat},{job.geo.lng}")
+        return (f"https://map.kakao.com/link/by/car/{quote('출발지')},{self.home.lat},{self.home.lng}"
+                f"/{quote(job.company or '근무지', safe='')},{job.geo.lat},{job.geo.lng}")
 
     @staticmethod
-    def blind_url(job: Job) -> str:
-        """조회한 블라인드 페이지, 없으면 회사명으로 만든 주소."""
-        from scraper.blind import company_url
-        if job.rating and job.rating.blind_url:
-            return job.rating.blind_url
-        return company_url(job.company)
+    def rating_page(job: Job) -> str:
+        """조회한 잡플래닛 리뷰 페이지, 없으면 잡플래닛 검색 화면 (사람이 직접 확인할 때)."""
+        from scraper.jobplanet import search_page
+        if job.rating and job.rating.rating_url:
+            return job.rating.rating_url
+        return search_page(job.company)
 
-    # ---------- 내보내기 ----------
     def export(self, path: Path | str, today: Optional[date] = None) -> Path:
+        """저장 공고를 Excel로 내보낸다."""
         now = datetime.combine(today, datetime.min.time()) if today else datetime.now()
         return export_xlsx(self.view("saved", now=now), path, now=now)

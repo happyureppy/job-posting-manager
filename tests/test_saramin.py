@@ -1,4 +1,4 @@
-"""사람인 파서·두 사이트 합치기 테스트 (2026-11-22 실제 페이지에서 옮긴 값)."""
+"""사람인 파서와 여러 사이트에 올라온 같은 공고 합치기 (실제 페이지 값)."""
 import sys
 import unittest
 from datetime import date
@@ -7,10 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(ROOT))
 
-from filters import merge_cross_site  # noqa: E402
-from models import Geo, Job  # noqa: E402
-from pipeline import CollectSettings  # noqa: E402
-from scraper.saramin import apply_detail, parse_card, parse_detail  # noqa: E402
+from filters import merge_cross_site
+from models import Geo, Job
+from pipeline import CollectSettings
+from scraper.saramin import apply_detail, parse_card, parse_detail
 
 TODAY = date(2026, 11, 22)
 CARDS = [
@@ -78,8 +78,8 @@ class MergeTest(unittest.TestCase):
 
     def test_different_deadline_or_same_site_kept(self):
         a = self.job("jobkorea", 1, "A사", "펌웨어 개발", date(2026, 12, 1))
-        b = self.job("saramin", 2, "A사", "펌웨어 개발", date(2026, 12, 20))     # 다른 회차
-        c = self.job("jobkorea", 3, "A사", "펌웨어 개발", date(2026, 12, 1))     # 같은 사이트 다른 공고번호
+        b = self.job("saramin", 2, "A사", "펌웨어 개발", date(2026, 12, 20))
+        c = self.job("jobkorea", 3, "A사", "펌웨어 개발", date(2026, 12, 1))
         self.assertEqual(len(merge_cross_site([a, b, c])), 3)
 
 

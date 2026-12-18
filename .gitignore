@@ -1,8 +1,6 @@
-# 실행할 때 생기는 파일 (키·저장 기록·로그)
 __pycache__/
 data/
 *.xlsx
-# exe 빌드 결과, 화면 점검 스크린샷
 build/
 dist/
 *.spec

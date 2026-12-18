@@ -1,7 +1,5 @@
-"""Qt 화면 점검 (창 없이 실행: QT_QPA_PLATFORM=offscreen).
-
-예시 공고를 넣고 저장·메모·검색·정렬·Excel·설정·수집 흐름·오류 처리를 실제 화면 객체로 확인하고,
-페이지별 스크린샷을 남긴다.  실행: python tests/ui_qt.py [스크린샷 폴더]
+"""Qt 화면 점검 (창을 띄우지 않고 실제 위젯을 조작하며 확인하고 스크린샷을 남긴다).
+실행: python tests/ui_qt.py [스크린샷 폴더]
 """
 from __future__ import annotations
 
@@ -21,25 +19,22 @@ sys.path.insert(0, str(ROOT / "src"))
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "ui-screens")
 OUT.mkdir(parents=True, exist_ok=True)
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QPalette  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
-import config  # noqa: E402
-from models import Commute, Company, Geo, Job  # noqa: E402
-from pipeline import CollectResult  # noqa: E402
-from qtui import dialogs, window  # noqa: E402
-from qtui.region_map import ORDER, normalize  # noqa: E402
+from models import Commute, Company, Geo, Job
+from pipeline import CollectResult
+from qtui import dialogs, window
+from qtui.region_map import ORDER, normalize
 
-# ---- 안내 창 대신 기록 ----
 CALLS: list[tuple] = []
 GUIDES: list = []
 ANSWERS = {"ask": True, "save_path": "", "ask_save": "discard", "guide": "settings"}
 
 
 def fake_run(dlg) -> bool:
-    """사용법 팝업 대신: 기록하고, ANSWERS['guide']대로 버튼을 누른다."""
     GUIDES.append(dlg)
     dlg.show()
     pump(0.3)
@@ -112,13 +107,12 @@ def sample_jobs() -> list[Job]:
             Company(name=comp, rating_status="no_match")
         if km is not None:
             j.geo = Geo(37.4 + i / 100, 127.1, "address" if i != 5 else "district")
-            j.commute = Commute(straight_km=km, transit_min=mins, status="ok" if mins else ("approx" if i == 5 else "pending"))
+            j.commute = Commute(straight_km=km, drive_min=mins, status="ok" if mins else ("approx" if i == 5 else "pending"))
         jobs.append(j)
     return jobs
 
 
 def main() -> int:
-    # Windows 다크 모드 흉내: 어두운 팔레트가 먼저 깔려 있어도 프로그램은 밝게 그려야 한다
     first = QApplication.instance() or QApplication(sys.argv)
     dark = QPalette()
     for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base, QPalette.ColorRole.Button):
@@ -175,22 +169,75 @@ def main() -> int:
     page.detail.save()
     check(job0.saved and job0.memo == "코딩테스트 준비", "메모를 쓰면 저장 공고가 된다")
     check(len(win.ctrl.saved) == 1, "저장 공고 1건")
-    page.detail.interested.setChecked(True)
+    check(not hasattr(page.detail, "interested"), "상세 칸에 '관심 있음' 체크는 없다")
+    from qtui import theme
+    color = lambda r: page.model.data(page.model.index(r, 3), Qt.ItemDataRole.ForegroundRole)
+    row0 = [i for i, j in enumerate(page.model.jobs) if j.key == job0.key][0]
+    check(color(row0).name().lower() == theme.BLUE.lower(), "저장한 공고는 파란 글씨")
+    page.detail.applied.setChecked(True)
     page.detail.save()
+    row0 = [i for i, j in enumerate(page.model.jobs) if j.key == job0.key][0]
+    check(job0.applied and color(row0).name().lower() == theme.APPLIED.lower(), "지원 완료를 체크하면 초록 글씨")
     shot(win, "01_latest")
 
-    print("[체크 칸으로 저장]")
+    print("[선택 칸과 저장 버튼]")
     job1 = page.model.jobs[1]
+    check(page.model.headerData(0, Qt.Orientation.Horizontal) == "선택", "첫 칸 제목은 '선택'")
     page.model.setData(page.model.index(1, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
     pump(0.1)
-    check(job1.saved, "체크 칸을 누르면 저장")
+    check(not job1.saved and page.save_btn.text() == "저장 (1)", "체크는 고르기만 하고 저장하지 않는다 (버튼에 건수)")
+    page.save_checked()
+    pump(0.1)
+    check(job1.saved and CALLS[-1][0] == "info" and CALLS[-1][2].startswith("저장되었습니다"),
+          "'저장'을 누르면 저장되고 '저장되었습니다' 팝업")
+    check(not page.model.checked and page.save_btn.text() == "저장", "저장한 뒤 체크가 풀린다")
+    page.model.setData(page.model.index(1, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    page.save_checked()
+    check(CALLS[-1][2] == "이미 저장된 공고입니다.", "이미 저장된 공고만 고르면 그렇게 알린다")
+    page.table.clearSelection()
+    page.save_checked()
+    check(CALLS[-1][0] == "info" and "고르세요" in CALLS[-1][2], "아무것도 고르지 않고 누르면 안내")
+    check(page.all_btn.text() == "전체 선택", "'전체 선택' 버튼이 있다")
+    page.all_btn.click()
+    pump(0.1)
+    check(len(page.model.checked_jobs()) == page.model.rowCount() == 8 and page.all_btn.text() == "전체 해제",
+          "'전체 선택'을 누르면 모두 체크되고 버튼이 '전체 해제'로 바뀐다")
+    check(page.save_btn.text() == "저장 (8)" and page.commute_btn.text() == "통근 조회 (8)",
+          "버튼마다 선택한 건수")
+    page.all_btn.click()
+    pump(0.1)
+    check(not page.model.checked_jobs() and page.save_btn.text() == "저장" and page.all_btn.text() == "전체 선택",
+          "다시 누르면 모두 해제")
+    page.model.toggle_all()
+    check(len(page.model.checked_jobs()) == 8, "'선택' 칸 제목을 눌러도 모두 체크")
+    page.model.toggle_all()
+
+    print("[통근 조회는 체크한 공고만]")
+    asked = []
+    real_fill, real_bg = win.ctrl.fill_drive, win.run_bg
+    win.ctrl.fill_drive = lambda jobs: asked.append([j.key for j in jobs]) or "ok"
+    win.run_bg = lambda fn, text: fn()
+    page.table.selectRow(3)
+    page.model.setData(page.model.index(1, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    page.model.setData(page.model.index(2, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    page.commute()
+    check(asked and asked[-1] == [page.model.jobs[1].key, page.model.jobs[2].key],
+          "통근 조회는 왼쪽에 체크한 공고만 (파랗게 고른 줄 제외)")
+    win.ctrl.fill_drive, win.run_bg = real_fill, real_bg
+    page.model.clear_checks()
+    shot(win, "01b_latest_save")
+
+    saved_page = win.saved
+    win.refresh()
     n = len(CALLS)
     ANSWERS["ask"] = False
-    idx = [i for i, j in enumerate(page.model.jobs) if j.key == job0.key][0]
-    page.model.setData(page.model.index(idx, 0), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
-    pump(0.1)
-    check(CALLS[n:] and CALLS[-1][0] == "ask" and job0.saved, "메모가 있는 공고는 저장 취소 전에 묻고, '아니요'면 유지")
+    idx = [i for i, j in enumerate(saved_page.model.jobs) if j.key == job0.key][0]
+    saved_page.model.setData(saved_page.model.index(idx, 0), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    check(saved_page.unsave_btn.text() == "저장 취소 (1)", "저장 공고에서도 체크한 건수가 버튼에 보인다")
+    saved_page.unsave()
+    check(CALLS[n:] and CALLS[-1][0] == "ask" and job0.saved, "저장 취소 전에 묻고, '아니요'면 유지")
     ANSWERS["ask"] = True
+    saved_page.model.clear_checks()
 
     print("[검색·정렬·필터]")
     page.search.setText("펌웨어")
@@ -204,12 +251,12 @@ def main() -> int:
     check(ratings == sorted(ratings, reverse=True), "평점 높은 순 정렬")
     page.sort.setCurrentText("통근 짧은 순")
     pump()
-    mins = [j.commute.transit_min for j in page.model.jobs if j.commute and j.commute.transit_min is not None]
+    mins = [j.commute.drive_min for j in page.model.jobs if j.commute and j.commute.drive_min is not None]
     check(mins == sorted(mins), "통근 짧은 순 정렬")
     win.ctrl.settings.max_commute_min = 60
     page.within.setChecked(True)
     pump()
-    check(all(not (j.commute and j.commute.transit_min and j.commute.transit_min > 60) for j in page.model.jobs),
+    check(all(not (j.commute and j.commute.drive_min and j.commute.drive_min > 60) for j in page.model.jobs),
           "최대 통근 시간 이내만")
     page.within.setChecked(False)
     page.sort.setCurrentText("마감 임박순")
@@ -245,11 +292,13 @@ def main() -> int:
     st.api_key.setText("짧은키")
     check(not st.save(notify=False) and CALLS[-1][0] == "warn", "키 형식이 틀리면 저장하지 않고 안내")
     st.api_key.setText("")
-    st.src_jobkorea.setChecked(False)
-    st.src_saramin.setChecked(False)
+    check([b.text() for b in st.src_boxes.values()] == ["잡코리아", "사람인", "인크루트", "캐치"], "수집 사이트 4곳")
+    for box in st.src_boxes.values():
+        box.setChecked(False)
     check(not st.save(notify=False) and CALLS[-1][0] == "warn", "사이트를 하나도 안 고르면 안내")
-    st.src_jobkorea.setChecked(True)
-    st.src_saramin.setChecked(True)
+    for box in st.src_boxes.values():
+        box.setChecked(True)
+    check(st.target_count.minimum() == 20, "수집 건수는 20건부터")
     check(st.save(notify=False), "올바른 설정은 저장")
     backup = DATA / "backup.db"
     ANSWERS["save_path"] = str(backup)

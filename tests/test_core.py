@@ -1,4 +1,4 @@
-"""네트워크 없이 돌아가는 단위 테스트.  실행: python -m unittest discover -s tests -v"""
+"""기본 기능: 마감일·D-day, 필터, 잡코리아 파서, 통근 계산, 저장, Excel, 잡플래닛 제목 해석."""
 import json
 import sys
 import tempfile
@@ -9,19 +9,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(ROOT))
 
-from commute import Locator, clean_address, clean_company, commute_text, district_of, fill_straight, fill_transit, haversine_km  # noqa: E402
-from export import export_xlsx  # noqa: E402
-from filters import (apply_filters, dedupe, is_domestic, matches_career, parse_deadline,  # noqa: E402
+from commute import Locator, clean_address, clean_company, commute_text, district_of, fill_straight, fill_drive, haversine_km
+from export import export_xlsx
+from filters import (apply_filters, dedupe, is_domestic, matches_career, parse_deadline,
                      sort_jobs, window_end, within_window)
-from kakao_api import ApiError, UsageCounter, parse_transit  # noqa: E402
-from models import Commute, Company, Geo, Job  # noqa: E402
-from scraper.blind import company_url, parse_rating  # noqa: E402
-from scraper.jobkorea import apply_detail, parse_card, parse_jobposting  # noqa: E402
-from storage import Storage  # noqa: E402
+from kakao_api import ApiError, UsageCounter, parse_drive
+from models import Commute, Company, Geo, Job
+from scraper.jobplanet import company_key, parse_og_title
+from scraper.jobkorea import apply_detail, parse_card, parse_jobposting
+from storage import Storage
 
 TODAY = date(2026, 11, 22)
 
-# 2026-11-22 잡코리아 검색 결과에서 그대로 옮긴 카드 3건
 CARDS = [
     {"href": "https://www.jobkorea.co.kr/Recruit/GI_Read/50089017?Oem_Code=C1&listno=1",
      "title": "임베디드엔지니어링 직무 인재모집", "company": "신세계I&C",
@@ -45,10 +44,6 @@ JOBPOSTING_LD = json.dumps({
     "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress",
                                                   "streetAddress": "서울특별시 강남구 테헤란로 231  (역삼동) "}},
     "identifier": {"@type": "PropertyValue", "name": "JobKorea", "value": "50089017"}}, ensure_ascii=False)
-
-BLIND_LD = json.dumps([{"@context": "http://schema.org", "@type": "EmployerAggregateRating", "ratingValue": "3.2",
-                        "ratingCount": 904, "itemReviewed": {"@type": "Organization", "name": "신세계아이앤씨",
-                                                             "sameAs": "www.shinsegae-inc.com"}}], ensure_ascii=False)
 
 
 def job(i, **kw):
@@ -90,9 +85,9 @@ class DdayTest(unittest.TestCase):
         now = datetime(2026, 12, 2, 15, 20)
         cases = [
             (date(2026, 12, 5), "", "D-3"),
-            (date(2026, 12, 2), "18:00", "D-day"),     # 오늘 18시 마감, 아직 전
-            (date(2026, 12, 2), "10:00", "D+0"),       # 오늘 10시 마감, 이미 지남
-            (date(2026, 12, 2), "", "D-day"),          # 시각 모르면 23:59로 봄
+            (date(2026, 12, 2), "18:00", "D-day"),
+            (date(2026, 12, 2), "10:00", "D+0"),
+            (date(2026, 12, 2), "", "D-day"),
             (date(2026, 11, 22), "23:59", "D+10"),
         ]
         for d, t, want in cases:
@@ -135,7 +130,7 @@ class FilterTest(unittest.TestCase):
 
     def test_sort_commute_unknown_last(self):
         a, b, c = job(1), job(2), job(3)
-        a.commute, b.commute = Commute(straight_km=10, transit_min=50), Commute(straight_km=3, transit_min=20)
+        a.commute, b.commute = Commute(straight_km=10, drive_min=50), Commute(straight_km=3, drive_min=20)
         self.assertEqual([j.job_id for j in sort_jobs([a, c, b], "commute")], ["2", "1", "3"])
 
 
@@ -161,7 +156,7 @@ class JobKoreaParseTest(unittest.TestCase):
         self.assertEqual(j.category, "솔루션·SI·CRM·ERP, 하드웨어엔지니어")
 
     def test_rolling_ignores_placeholder_valid_through(self):
-        j = parse_card(CARDS[1], "임베디드", "임베디드", TODAY)          # 목록: 상시채용
+        j = parse_card(CARDS[1], "임베디드", "임베디드", TODAY)
         apply_detail(j, {"address": "경기 성남시 분당구 판교로 1", "valid_through": "2027-10-27T15:00"})
         self.assertIsNone(j.deadline)
         self.assertEqual((j.deadline_kind, j.deadline_time, j.deadline_label()), ("rolling", "", "상시"))
@@ -187,7 +182,6 @@ class CommuteTest(unittest.TestCase):
         self.assertEqual(haversine_km(seoul_stn, seoul_stn), 0)
 
     def test_clean_address(self):
-        # 2026-11-22 week1_check 결과의 실제 주소들
         cases = {
             "경기 성남시 중원구 갈마치로 208 (상대원동) 702호": "경기 성남시 중원구 갈마치로 208",
             "경기 용인시 기흥구 탑실로35번길 63 (공세동) 인텍에프에이": "경기 용인시 기흥구 탑실로35번길 63",
@@ -229,20 +223,42 @@ class CommuteTest(unittest.TestCase):
         fill_straight([j], Geo(37.5, 127.0, "address"), Locator(Broken()))
         self.assertEqual((j.commute.straight_km, j.commute.status), (None, "failed"))
 
-    def test_transit(self):
+    def test_drive(self):
         class Route:
-            def transit_minutes(self, o, d): return 47, "ok"
+            def drive_minutes(self, o, d): return 47, "ok"
         j = job(1)
         j.geo = Geo(37.49, 127.03, "district")
-        fill_transit([j], Geo(37.6, 127.06, "address"), Route())
-        self.assertEqual((j.commute.transit_min, j.commute.status), (47, "approx"))
+        fill_drive([j], Geo(37.6, 127.06, "address"), Route())
+        self.assertEqual((j.commute.drive_min, j.commute.status), (47, "approx"))
 
-    def test_parse_transit(self):
-        ok = {"status": "OK", "routes": [{"properties": {"totalTime": 3000}}, {"properties": {"totalTime": 2700}}]}
-        self.assertEqual(parse_transit(ok), (45, "ok"))
-        self.assertEqual(parse_transit({"status": "NO_RESULTS"}), (None, "no_route"))
-        self.assertEqual(parse_transit({"status": "INVALID_REQUEST"}), (None, "failed"))
-        self.assertEqual(parse_transit({"status": "OK", "routes": []}), (None, "no_route"))
+    def test_parse_drive(self):
+        ok = {"trans_id": "x", "routes": [{"result_code": 0, "result_msg": "길찾기 성공",
+                                            "summary": {"distance": 23810, "duration": 2712}}]}
+        self.assertEqual(parse_drive(ok), (45, "ok"))
+        self.assertEqual(parse_drive({"routes": [{"result_code": 0, "summary": {"duration": 20}}]}), (1, "ok"))
+        self.assertEqual(parse_drive({"routes": [{"result_code": 104, "result_msg": "출발지와 도착지가 5 m 이내"}]}),
+                         (None, "no_route"))
+        self.assertEqual(parse_drive({"routes": [{"result_code": 1}]}), (None, "no_route"))
+        self.assertEqual(parse_drive({"routes": [{"result_code": 999}]}), (None, "failed"))
+        self.assertEqual(parse_drive({"routes": []}), (None, "failed"))
+
+    def test_drive_stops_on_auth_or_repeated_failure(self):
+        for answers, stop, calls_expected in (([(None, "auth")], "auth", 1),
+                                              ([(None, "failed")] * 5, "failed", 3),
+                                              ([(None, "failed"), (30, "ok")] * 3, None, 6)):
+            calls = []
+
+            class Route:
+                def drive_minutes(self, o, d, answers=answers, calls=calls):
+                    calls.append(d)
+                    return answers[len(calls) - 1]
+            jobs = [job(i) for i in range(6)]
+            for j in jobs:
+                j.geo = Geo(37.5, 127.0, "address")
+            self.assertEqual(fill_drive(jobs, Geo(37.6, 127.06, "address"), Route()), stop)
+            self.assertEqual(len(calls), calls_expected)
+            if stop:
+                self.assertEqual(jobs[-1].commute.status, stop)
 
     def test_usage_counter(self):
         with tempfile.TemporaryDirectory() as d:
@@ -262,10 +278,10 @@ class StorageTest(unittest.TestCase):
 
     def test_save_rescan_unsave(self):
         j = job(1, deadline=date(2026, 12, 31))
-        self.assertFalse(self.db.save_user_record(j))           # 기록 없으면 저장 안 함
+        self.assertFalse(self.db.save_user_record(j))
         j.memo = "포트폴리오 준비"
         self.assertTrue(self.db.save_user_record(j))
-        again = job(1, title="제목 바뀜", deadline=date(2027, 1, 5))  # 재수집: 사용자 기록 없음
+        again = job(1, title="제목 바뀜", deadline=date(2027, 1, 5))
         self.db.refresh_collected(again)
         self.assertEqual((again.memo, again.saved), ("포트폴리오 준비", True))
         saved = self.db.load_saved()
@@ -273,7 +289,7 @@ class StorageTest(unittest.TestCase):
         self.db.unsave(j.key)
         self.assertEqual(self.db.load_saved(), [])
         fresh = job(1)
-        self.db.refresh_collected(fresh)                       # 취소 후 재수집해도 자동 재저장 없음
+        self.db.refresh_collected(fresh)
         self.assertFalse(fresh.saved)
 
     def test_deadline_time_saved_and_old_db_migrated(self):
@@ -281,7 +297,6 @@ class StorageTest(unittest.TestCase):
         j = job(1, deadline=date(2026, 12, 9), deadline_time="14:00", applied=True)
         self.db.save_user_record(j)
         self.assertEqual(self.db.load_saved()[0].deadline_label(), "12/09 14:00")
-        # 마감 시각 칸이 없던 예전 DB도 열린다
         old = Path(self.tmp.name) / "old.db"
         con = sqlite3.connect(old)
         con.executescript("CREATE TABLE saved_jobs (source TEXT, job_id TEXT, url TEXT, title TEXT, company_id INTEGER,"
@@ -328,7 +343,7 @@ class ExportAndBlindTest(unittest.TestCase):
     def test_export_expired_gray(self):
         from datetime import datetime
         from openpyxl import load_workbook
-        a = job(1, deadline=date(2026, 11, 22), deadline_time="23:59", applied=True)
+        a = job(1, deadline=date(2026, 11, 22), deadline_time="23:59", memo="메모")
         with tempfile.TemporaryDirectory() as d:
             p = export_xlsx([a], Path(d) / "o.xlsx", now=datetime(2026, 12, 2, 15, 0))
             ws = load_workbook(p).active
@@ -346,13 +361,17 @@ class ExportAndBlindTest(unittest.TestCase):
             self.assertEqual(ws["A1"].value, "회사")
             self.assertEqual([ws.cell(2, c).value for c in (6, 7, 8, 10, 11)], ["2026-11-25 18:00", "D-3", 3.2, 12.3, 48])
             self.assertEqual(ws.cell(3, 6).value, "상시채용")
-            self.assertEqual(ws.cell(2, 17).hyperlink.target, "https://x/1")
+            self.assertEqual(ws.cell(2, 16).hyperlink.target, "https://x/1")
+            self.assertEqual(ws.max_column, 17)
+            self.assertNotIn("관심", [c.value for c in ws[1]])
+            self.assertEqual(ws.cell(2, 1).font.color.rgb[-6:], "1E8E3E")
+            self.assertNotIn("1E8E3E", str(getattr(ws.cell(3, 1).font.color, "rgb", "")))
 
-    def test_blind_parse(self):
-        self.assertEqual(parse_rating([BLIND_LD])["rating"], 3.2)
-        self.assertEqual(parse_rating([BLIND_LD])["count"], 904)
-        self.assertIsNone(parse_rating(["[]"]))
-        self.assertTrue(company_url("㈜신세계아이앤씨").endswith("%EC%8B%A0%EC%84%B8%EA%B3%84%EC%95%84%EC%9D%B4%EC%95%A4%EC%94%A8"))
+    def test_jobplanet_parse(self):
+        info = parse_og_title("한길플랜트엔지니어링(주) 2026년 기업정보 | 기업리뷰 1건, 2.0 리뷰평점")
+        self.assertEqual(info, {"name": "한길플랜트엔지니어링(주)", "count": 1, "rating": 2.0})
+        self.assertIsNone(parse_og_title("잡플래닛"))
+        self.assertEqual(company_key("㈜신세계아이앤씨"), company_key("신세계아이앤씨"))
 
 
 if __name__ == "__main__":

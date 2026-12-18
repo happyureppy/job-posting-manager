@@ -1,10 +1,9 @@
-"""SQLite(jobs.db) 저장: 설정, 저장 공고, 저장 공고의 기업 평점.
+"""SQLite(jobs.db) 저장 규칙.
 
-저장 규칙
-1. 관심·지원 완료·메모 중 하나라도 있으면 저장하고, 모두 비거나 저장을 취소하면 지운다.
-2. 다시 수집한 공고는 수집 항목과 마지막 확인 시각만 갱신하고 사용자 기록은 그대로 둔다.
-3. 어느 저장 공고도 가리키지 않는 기업 정보는 함께 지운다.
-4. 대중교통 소요시간은 저장하지 않는다 (직선거리와 위치 수준만 저장).
+- 저장 표시('저장' 버튼)·지원 완료·메모 중 하나라도 있는 공고만 저장하고, 모두 비면 지운다.
+- 회사 평점은 회사마다 한 줄. 조회에 실패해도 이전 평점은 지우지 않는다.
+- 직선거리와 위치 수준은 저장하지만 자동차 시간은 저장하지 않는다 (이용 정책).
+- 파일이 깨졌으면 옆으로 옮겨 두고 새로 만든다.
 """
 from __future__ import annotations
 
@@ -62,28 +61,32 @@ def _iso(d: Optional[date]) -> Optional[str]:
 
 
 class Storage:
+    """jobs.db 하나를 열고 설정·저장 공고·회사 평점을 읽고 쓴다."""
     def __init__(self, path: Path | str = config.DB_PATH):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.recovered_from: Optional[Path] = None   # 깨진 DB를 옮겨 둔 곳 (화면에 알림)
+        self.recovered_from: Optional[Path] = None
         try:
             self._open(path)
         except sqlite3.DatabaseError:
-            # 파일이 깨졌으면 지우지 않고 옆으로 옮겨 둔 뒤 새 DB로 시작한다
             backup = path.with_name(f"{path.stem}.broken-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
             path.replace(backup)
             self.recovered_from = backup
             self._open(path)
 
     def _open(self, path: Path) -> None:
+        """표를 만들고, 예전 형식 DB를 지금 형식으로 맞춘다."""
         self.conn = sqlite3.connect(str(path), timeout=5)
         try:
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.executescript(SCHEMA)
             columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(saved_jobs)")}
-            if "deadline_time" not in columns:  # 마감 시각 칸이 없던 DB도 열 수 있게
+            if "deadline_time" not in columns:
                 self.conn.execute("ALTER TABLE saved_jobs ADD COLUMN deadline_time TEXT")
+            # 예전 블라인드 평점은 잡플래닛 평점과 섞이지 않게 비운다 (칸 이름 blind_url은 예전 그대로)
+            self.conn.execute("UPDATE companies SET blind_url=NULL, rating=NULL, review_count=NULL, "
+                              "rating_status=NULL, rating_at=NULL WHERE blind_url LIKE '%teamblind.com%'")
             self.conn.commit()
         except sqlite3.DatabaseError:
             self.conn.close()
@@ -92,14 +95,13 @@ class Storage:
     def close(self) -> None:
         self.conn.close()
 
-    # ---------------- 설정 ----------------
     def get_setting(self, key: str, default=None):
         row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         if not row:
             return default
         try:
             return json.loads(row["value"])
-        except (TypeError, ValueError):   # 값이 깨졌으면 기본값
+        except (TypeError, ValueError):
             return default
 
     def set_setting(self, key: str, value) -> None:
@@ -108,8 +110,8 @@ class Storage:
                           (key, json.dumps(value, ensure_ascii=False)))
         self.conn.commit()
 
-    # ---------------- 기업 평점 ----------------
     def _company_id(self, job: Job) -> Optional[int]:
+        """회사 줄을 찾거나 만들어 그 번호를 돌려준다. 공고에 평점이 있으면 함께 반영한다."""
         if not job.company:
             return None
         self.conn.execute("INSERT OR IGNORE INTO companies(name) VALUES(?)", (job.company,))
@@ -118,19 +120,19 @@ class Storage:
         return self.conn.execute("SELECT id FROM companies WHERE name=?", (job.company,)).fetchone()["id"]
 
     def _apply_rating(self, name: str, r: Company) -> None:
-        """조회에 성공하면 평점을 바꾸고, 실패하면 이전 평점과 성공 시각은 두고 상태만 바꾼다."""
+        """조회에 성공하면 평점을 바꾸고, 실패하면 이전 평점은 두고 상태만 바꾼다."""
         if r.rating_status == "pending":
             return
         if r.rating_status == "ok":
             self.conn.execute(
                 "UPDATE companies SET blind_url=?, rating=?, review_count=?, rating_status=?, rating_at=? WHERE name=?",
-                (r.blind_url, r.rating, r.review_count, r.rating_status, r.rating_at, name))
+                (r.rating_url, r.rating, r.review_count, r.rating_status, r.rating_at, name))
         else:
             self.conn.execute("UPDATE companies SET rating_status=?, blind_url=COALESCE(blind_url, ?) WHERE name=?",
-                              (r.rating_status, r.blind_url, name))
+                              (r.rating_status, r.rating_url, name))
 
     def update_company_rating(self, name: str, r: Company) -> bool:
-        """저장 공고가 가리키는 기업이면 평점을 갱신한다. 저장하지 않은 공고의 평점은 보관하지 않는다."""
+        """저장 공고의 회사면 평점을 갱신한다 (저장하지 않은 공고의 평점은 남기지 않음)."""
         if not self.conn.execute("SELECT 1 FROM companies WHERE name=?", (name,)).fetchone():
             return False
         self._apply_rating(name, r)
@@ -141,12 +143,11 @@ class Storage:
         row = self.conn.execute("SELECT * FROM companies WHERE name=?", (name,)).fetchone()
         if not row or not row["rating_status"]:
             return None
-        return Company(name=name, blind_url=row["blind_url"], rating=row["rating"], review_count=row["review_count"],
+        return Company(name=name, rating_url=row["blind_url"], rating=row["rating"], review_count=row["review_count"],
                        rating_status=row["rating_status"], rating_at=row["rating_at"])
 
-    # ---------------- 저장 공고 ----------------
     def save_user_record(self, job: Job) -> bool:
-        """관심·지원 완료·메모를 반영한다. 셋 다 비면 저장 취소와 같다. 저장됐는지를 돌려준다."""
+        """공고의 저장 표시·지원 완료·메모를 반영한다. 셋 다 비면 저장 취소. 저장됐는지를 돌려준다."""
         if not job.has_user_record:
             self.unsave(job.key)
             job.saved = False
@@ -162,7 +163,7 @@ class Storage:
         return True
 
     def refresh_collected(self, job: Job) -> None:
-        """다시 수집한 공고가 이미 저장돼 있으면 수집 항목만 갱신하고, 사용자 기록을 job에 되살린다."""
+        """다시 수집한 공고가 저장 공고면 공고 정보(마감일 등)를 최신으로 바꾸고, 저장된 기록을 공고에 붙인다."""
         row = self.conn.execute("SELECT * FROM saved_jobs WHERE source=? AND job_id=?", job.key).fetchone()
         if not row:
             return
@@ -182,6 +183,7 @@ class Storage:
         self.conn.commit()
 
     def load_saved(self) -> list[Job]:
+        """저장 공고 전체를 마감 임박순으로 읽는다."""
         return [self._row_to_job(r) for r in self.conn.execute(_LOAD_JOBS).fetchall()]
 
     @staticmethod
@@ -198,7 +200,7 @@ class Storage:
             job.commute = Commute(straight_km=r["straight_km"],
                                   status="approx" if r["geo_level"] == "district" else "ok")
         if r["rating_status"]:
-            job.rating = Company(name=job.company, blind_url=r["blind_url"], rating=r["rating"],
+            job.rating = Company(name=job.company, rating_url=r["blind_url"], rating=r["rating"],
                                  review_count=r["review_count"], rating_status=r["rating_status"],
                                  rating_at=r["rating_at"])
         return job

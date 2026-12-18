@@ -1,15 +1,7 @@
-"""수집 지역 고르기: 설정에는 요약 한 줄과 버튼만 두고, 누르면 지도 팝업이 열린다.
+"""지도로 지역 고르기.
 
-1단계 팝업(RegionDialog): 전국 지도 + 17개 시·도 버튼
-  시·도를 누르면 → 2단계 팝업(DetailDialog): 그 시·도의 시·군·구 지도 + 버튼 + '○○ 전체'
-  2단계에서 '선택 완료'/'취소'를 누르면 1단계 팝업으로 돌아온다. (세종은 나눌 곳이 없어 바로 선택)
-
-저장 형식 (설정의 regions 목록): "부산"(시·도 전체), "서울 강남구", "경기 성남시"(시·군·구)
-- 시·도 전체를 고르면 그 안의 시·군·구 선택은 지운다. 시·군·구를 고르면 그 시·도 '전체' 선택은 풀린다.
-- 아무것도 고르지 않으면 전국.
-
-지도: 통계청 SGIS 센서스용 행정구역경계(2018), 공공누리 제1유형 (tools/build_korea_map.py로 단순화,
-      인천 미추홀구·대구 군위군은 현재 행정구역으로 반영)
+전국 지도(17개 시·도) → 시·도를 누르면 그 시·도의 시·군·구 지도가 따로 뜬다 (세종은 바로 선택).
+저장 형식: '부산'(시·도 전체), '서울 강남구', '경기 성남시'. 지도 데이터는 tools/build_korea_map.py로 만든다.
 """
 from __future__ import annotations
 
@@ -28,7 +20,7 @@ MAP_FILE = Path(__file__).with_name("korea_map.json")
 ORDER = ["서울", "경기", "인천", "강원", "대전", "세종", "충북", "충남", "광주", "전북", "전남",
          "대구", "울산", "부산", "경북", "경남", "제주"]
 METRO = {"서울", "인천", "대전", "세종", "광주", "대구", "울산", "부산"}
-TEXT_POS = {"인천": (258, 204), "서울": (334, 176)}   # 전국 지도에서 글자만 옮겨 그리는 곳
+TEXT_POS = {"인천": (258, 204), "서울": (334, 176)}
 ALIASES = {"서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천", "광주광역시": "광주",
            "대전광역시": "대전", "울산광역시": "울산", "세종특별자치시": "세종", "세종시": "세종", "경기도": "경기",
            "강원도": "강원", "강원특별자치도": "강원", "충청북도": "충북", "충청남도": "충남", "전라북도": "전북",
@@ -43,7 +35,7 @@ def map_data() -> dict:
 
 @lru_cache(maxsize=1)
 def units() -> dict:
-    """시·군·구 지도가 있는 시·도 → 시·군·구 이름(가나다순). 예: {'서울': ['강남구', ...], ...}"""
+    """시·도 → 시·군·구 이름 목록."""
     return {p: sorted(r["name"] for r in d["regions"]) for p, d in map_data()["detail"].items()}
 
 
@@ -52,12 +44,11 @@ def has_detail(prov: str) -> bool:
 
 
 def short_unit(name: str) -> str:
-    """지도 글자용: '성남시' → '성남', '중구'는 그대로."""
     return name[:-1] if len(name) > 2 and name[-1] in "시군구" else name
 
 
 def normalize(regions: list[str]) -> list[str]:
-    """저장된 지역 → 지도에서 쓰는 이름으로 정리하고 순서를 맞춘다. 모르는 이름은 뺀다."""
+    """선택 목록 정리: 모르는 이름은 빼고, 시·도 전체를 고르면 그 시·도의 시·군·구는 뺀 뒤 지도 순서로."""
     out = set()
     for raw in regions:
         parts = raw.strip().split()
@@ -70,14 +61,13 @@ def normalize(regions: list[str]) -> list[str]:
             out.add(f"{prov} {parts[1]}")
         elif len(parts) == 1:
             out.add(prov)
-    for p in ORDER:   # 전체와 일부가 같이 있으면 전체만
+    for p in ORDER:
         if p in out:
             out = {s for s in out if not s.startswith(p + " ")}
     return ordered(out)
 
 
 def ordered(sel) -> list[str]:
-    """시·도 순서, 그 안에서 구·시 가나다순."""
     result = []
     for p in ORDER:
         if p in sel:
@@ -88,7 +78,7 @@ def ordered(sel) -> list[str]:
 
 
 def summary_text(regions: list[str]) -> str:
-    """'서울 강남구·서초구, 경기 성남시, 부산' / 비면 '전국'."""
+    """설정 화면에 보일 선택 요약."""
     if not regions:
         return "전국"
     parts, subs = [], {}
@@ -105,7 +95,7 @@ def summary_text(regions: list[str]) -> str:
 
 
 class ClickMap(QWidget):
-    """지역 모양을 그리고, 누르면 clicked(이름)을 보낸다. 고른 곳은 파랑, 일부만 고른 곳은 중간 파랑."""
+    """누를 수 있는 지도. 고른 곳은 파랑, 일부만 고른 시·도는 옅은 파랑."""
     clicked = Signal(str)
 
     def __init__(self, regions: list, width: float, height: float, context: list | None = None,
@@ -121,7 +111,7 @@ class ClickMap(QWidget):
         self.small = small or set()
         for r in regions:
             merged = None
-            for poly in r["polygons"]:   # 여러 조각(예: 수원시의 4개 구)은 하나로 합친다
+            for poly in r["polygons"]:
                 piece = QPainterPath()
                 for ring in poly:
                     piece.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring]))
@@ -133,7 +123,7 @@ class ClickMap(QWidget):
             self.label[r["name"]] = QPointF(x, y)
             self.hit[r["name"]] = QPointF(*r["label"])
             self.text[r["name"]] = label_fn(r["name"])
-        self.context = QPainterPath()          # 회색 배경 (예: 경기 지도 안의 서울)
+        self.context = QPainterPath()
         self.context_labels: list = []
         for c in context or []:
             for poly in c["polygons"]:
@@ -149,7 +139,7 @@ class ClickMap(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def sizeHint(self):  # noqa: N802
+    def sizeHint(self):
         return QSize(560, 560)
 
     def transform(self) -> QTransform:
@@ -159,6 +149,7 @@ class ClickMap(QWidget):
         return QTransform(s, 0, 0, s, m + (w - self.size_.width() * s) / 2, m + (h - self.size_.height() * s) / 2)
 
     def region_at(self, pos) -> str:
+        """화면 좌표에 있는 지역 이름 (없으면 빈 값)."""
         inv, _ = self.transform().inverted()
         p = inv.map(QPointF(pos))
         for name, path in self.paths.items():
@@ -167,31 +158,31 @@ class ClickMap(QWidget):
         return ""
 
     def widget_point(self, name: str) -> QPointF:
-        """그 지역 안쪽의 한 점 (위젯 좌표). 테스트용."""
+        """지역 안쪽의 한 점 (화면 점검에서 누를 위치)."""
         return self.transform().map(self.hit[name])
 
     def set_state(self, selected, partial=frozenset()) -> None:
         self.selected, self.partial = set(selected), set(partial)
         self.update()
 
-    def mouseMoveEvent(self, event):  # noqa: N802
+    def mouseMoveEvent(self, event):
         name = self.region_at(event.position())
         if name != self.hover:
             self.hover = name
             self.setToolTip(self.full.get(name, name))
             self.update()
 
-    def leaveEvent(self, event):  # noqa: N802
+    def leaveEvent(self, event):
         self.hover = ""
         self.update()
 
-    def mousePressEvent(self, event):  # noqa: N802
+    def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             name = self.region_at(event.position())
             if name:
                 self.clicked.emit(name)
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         t = self.transform()
@@ -247,8 +238,6 @@ def _repolish(w: QWidget) -> None:
 
 
 class _MapDialog(QDialog):
-    """두 팝업의 공통 틀: 위 요약줄, 가운데 지도 | 설명·버튼, 아래 완료·취소."""
-
     def __init__(self, parent, title: str, hint: str, clear_text: str):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -305,13 +294,12 @@ class _MapDialog(QDialog):
             self.grid.addWidget(b, i // 4, i % 4)
         self.grid.setRowStretch(self.grid.rowCount(), 1)
 
-    def clear(self) -> None:  # 하위 클래스에서
+    def clear(self) -> None:
         raise NotImplementedError
 
 
 class DetailDialog(_MapDialog):
-    """2단계: 한 시·도의 시·군·구 고르기."""
-
+    """한 시·도의 시·군·구 지도와 버튼, '○○ 전체'. 완료/취소로 닫는다."""
     def __init__(self, prov: str, selection, parent=None):
         word = "구" if prov in METRO and prov != "세종" else "시·군·구"
         full = next(r["full"] for r in map_data()["regions"] if r["name"] == prov)
@@ -340,7 +328,7 @@ class DetailDialog(_MapDialog):
 
     def toggle_unit(self, unit: str) -> None:
         key = f"{self.prov} {unit}"
-        if self.prov in self.sel:     # '전체'였으면 이 곳만 고른 상태로 바꾼다
+        if self.prov in self.sel:
             self.sel = {key}
         elif key in self.sel:
             self.sel.discard(key)
@@ -366,8 +354,7 @@ class DetailDialog(_MapDialog):
 
 
 class RegionDialog(_MapDialog):
-    """1단계: 전국 지도에서 시·도 고르기. 시·도를 누르면 시·군·구 팝업이 열린다."""
-
+    """전국 지도와 시·도 버튼. 시·도를 누르면 DetailDialog가 뜬다."""
     def __init__(self, regions: list[str], parent=None):
         super().__init__(parent, "수집 지역 선택",
                          "시·도를 누르면 그 지역의 시·군·구를 고르는 창이 열립니다.\n"
@@ -376,7 +363,6 @@ class RegionDialog(_MapDialog):
                          "전국 (모두 해제)")
         self.resize(1000, 740)
         self.sel: set = set(normalize(regions))
-        # 2단계 팝업 실행 방법 (테스트에서는 바꿔 끼운다)
         self.run_detail = lambda dlg: dlg.exec() == QDialog.DialogCode.Accepted
         data = map_data()
         full = {r["name"]: r["full"] for r in data["regions"]}
@@ -392,14 +378,14 @@ class RegionDialog(_MapDialog):
         self.refresh()
 
     def open_province(self, prov: str) -> None:
-        if not has_detail(prov):          # 세종: 바로 선택/해제
+        if not has_detail(prov):
             self.sel ^= {prov}
             self.refresh()
             return
         dlg = DetailDialog(prov, self.sel, self)
         if self.run_detail(dlg):
             self.sel = {s for s in self.sel if not (s == prov or s.startswith(prov + " "))} | dlg.result()
-        self.refresh()                    # 취소해도 칩의 눌림 상태를 원래대로
+        self.refresh()
 
     def clear(self) -> None:
         self.sel.clear()
@@ -422,13 +408,12 @@ class RegionDialog(_MapDialog):
 
 
 class RegionField(QWidget):
-    """설정 화면의 한 줄: 선택 요약 + '지도에서 선택' 버튼."""
+    """설정 화면의 지역 칸: 선택 요약과 '지도에서 선택…' 버튼."""
     changed = Signal(list)
 
     def __init__(self, regions: list[str], run_dialog=None):
         super().__init__()
         self._regions = normalize(regions)
-        # 팝업 실행 방법 (테스트에서는 바꿔 끼운다)
         self.run_dialog = run_dialog or (lambda dlg: dlg.exec() == QDialog.DialogCode.Accepted)
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)

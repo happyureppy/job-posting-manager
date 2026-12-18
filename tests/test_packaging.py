@@ -1,4 +1,4 @@
-"""exe 배포용: 데이터 폴더 위치, 안내 경로, selftest."""
+"""exe 빌드 설정과 시작점(--version, --selftest)."""
 import importlib
 import os
 import subprocess
@@ -68,7 +68,6 @@ class SelftestTest(unittest.TestCase):
             r = subprocess.run([sys.executable, str(ROOT / "main.py"), "--selftest", str(out)], capture_output=True, text=True, env=env)
             text = out.read_text(encoding="utf-8")
             self.assertIn("version", text)
-            # 이 작업 환경에는 selenium·tkinter가 없어 문제 목록이 나오는 것이 정상: 형식만 확인
             self.assertEqual(r.returncode, 0 if text.strip().endswith("OK") else 1)
             self.assertFalse((Path(d) / ".selftest").exists())
 
