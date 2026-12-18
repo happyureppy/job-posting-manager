@@ -85,7 +85,7 @@ class DetailPanel(QFrame):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(8)
 
-        self.empty = _label("목록에서 공고를 누르세요.\n\n두 번 누르면 원문이 열리고,\n맨 왼쪽 칸에 체크한 뒤 '저장'을 누르면 저장됩니다.",
+        self.empty = _label("공고를 누르면 상세 정보가 표시됩니다.\n두 번 누르면 원문이 열립니다.",
                             "muted", wrap=True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.empty, 1)
@@ -257,7 +257,7 @@ class ListPage(QWidget):
         self.sort.addItems(list(SORTS))
         self.sort.currentIndexChanged.connect(lambda _: self.refresh(datetime.now()))
         tools.addWidget(self.sort)
-        self.within = QCheckBox("최대 통근 시간 이내만")
+        self.within = QCheckBox("통근 시간 초과 제외")
         self.within.toggled.connect(lambda _: self.refresh(datetime.now()))
         tools.addWidget(self.within)
         tools.addStretch(1)
@@ -295,6 +295,14 @@ class ListPage(QWidget):
         return [j for j in jobs if _matches(j, words)] if words else jobs
 
     def refresh(self, now: datetime) -> None:
+        limit = self.win.ctrl.settings.max_commute_min
+        self.within.setEnabled(limit > 0)
+        if not limit and self.within.isChecked():
+            self.within.blockSignals(True)
+            self.within.setChecked(False)
+            self.within.blockSignals(False)
+        self.within.setToolTip(f"자동차로 {limit}분을 넘는 공고를 숨깁니다. 미확인 공고는 표시합니다."
+                               if limit else "설정에서 최대 통근 시간을 지정하면 사용할 수 있습니다.")
         keep = {j.key for j in self.table.selected_jobs()}
         jobs = self.jobs_for_view(now)
         self.table.selectionModel().blockSignals(True)
@@ -335,6 +343,9 @@ class ListPage(QWidget):
 
     def commute(self):
         """체크한 공고는 다시 조회하고, 체크가 없으면 화면의 공고 중 아직 조회하지 않은 것 전체."""
+        if not self.table.visible_jobs():
+            self.win.status("조회할 공고가 없습니다.")
+            return
         checked = self.targets()
         if checked:
             jobs, note = checked, ""
@@ -355,8 +366,8 @@ class LatestPage(ListPage):
     """수집 시작·중지, '저장' 버튼, 진행 기록."""
     which = "latest"
     heading = "최신 공고"
-    subtitle = ("'수집 시작'을 누르면 설정한 검색어로 고른 채용 사이트를 검색합니다. "
-                "결과는 프로그램을 끄면 사라지니, 남길 공고는 체크하고 '저장'을 누르세요.")
+    subtitle = ("저장한 조건으로 공고를 수집합니다. "
+                "남길 공고는 체크한 뒤 ‘저장’을 누르세요.")
 
     def __init__(self, win: "MainWindow"):
         super().__init__(win)
@@ -436,9 +447,12 @@ class SavedPage(ListPage):
 
     def __init__(self, win: "MainWindow"):
         super().__init__(win)
+        self.stop_btn = _button("중지", win.stop_collect, "danger")
+        self.stop_btn.hide()
+        self.actions.addWidget(self.stop_btn)
         self.unsave_btn = _button("저장 취소", self.unsave, "danger", tip="맨 왼쪽 칸에 체크한 공고의 저장을 취소합니다")
         self.actions.addWidget(self.unsave_btn)
-        self.actions.addWidget(_button("Excel 내보내기", self.export, "primary"))
+        self.actions.addWidget(_button("Excel 내보내기", self.export, "primary", tip="검색이나 체크 여부와 관계없이 저장한 공고 전체를 내보냅니다"))
 
     def check_buttons(self) -> list:
         return [(self.unsave_btn, "저장 취소"), *super().check_buttons()]
@@ -488,7 +502,7 @@ class SettingsPage(QWidget):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(_label("설정", "pageTitle"))
-        titles.addWidget(_label("수집 조건과 통근·평점 옵션을 정합니다. '수집 시작'을 누를 때도 자동으로 저장됩니다.", "muted"))
+        titles.addWidget(_label("검색 조건과 통근·평점 조회 방법을 정한 뒤 ‘설정 저장’을 누르세요.", "muted"))
         head.addLayout(titles)
         head.addStretch(1)
         head.addWidget(_button("설정 저장", lambda: self.save(notify=True), "primary"))
@@ -537,7 +551,7 @@ class SettingsPage(QWidget):
         kwb.addWidget(_button("추가", self.add_kw))
         kwb.addWidget(_button("선택 삭제", self.del_kw))
         kwc.addLayout(kwb)
-        kwc.addWidget(_label("공고마다 어떤 검색어로 찾았는지 기록됩니다.", "hint", wrap=True))
+        kwc.addWidget(_label("여러 검색어는 Enter 또는 ‘추가’로 하나씩 등록하세요.", "hint", wrap=True))
         kwc.addStretch(1)
         kw.addLayout(kwc)
         kw.addStretch(1)
@@ -559,7 +573,7 @@ class SettingsPage(QWidget):
         self.target_count.setSuffix(" 건")
         self.target_count.setFixedWidth(110)
         cnt.addWidget(self.target_count)
-        cnt.addWidget(_label(f"조건에 맞는 공고가 이만큼 모이면 멈춥니다 ({config.TARGET_COUNT_MIN}~{config.TARGET_COUNT_MAX})", "hint"))
+        cnt.addWidget(_label(f"목표 {config.TARGET_COUNT_MIN}~{config.TARGET_COUNT_MAX}건 · 검색 결과에 따라 더 적을 수 있습니다.", "hint"))
         cnt.addStretch(1)
         f.addRow("수집 건수", cnt)
         col.addWidget(g)
@@ -583,11 +597,13 @@ class SettingsPage(QWidget):
         f.addRow("API 키", keyrow)
         self.key_state = _label("", "hint")
         f.addRow("", self.key_state)
-        self._show_key_state()
         self.home = QLineEdit(s.home_address)
         self.home.setPlaceholderText("출발지 주소 또는 역 이름을 입력하세요")
         self.home.setMaximumWidth(360)
         f.addRow("출발지", self.home)
+        self.api_key.textChanged.connect(self._show_key_state)
+        self.home.textChanged.connect(self._show_key_state)
+        self._show_key_state()
         mm = QHBoxLayout()
         mm.setSpacing(12)
         self.max_min = QSpinBox()
@@ -595,12 +611,13 @@ class SettingsPage(QWidget):
         self.max_min.setSingleStep(10)
         self.max_min.setValue(s.max_commute_min)
         self.max_min.setSuffix(" 분")
+        self.max_min.setSpecialValueText("제한 없음")
         self.max_min.setFixedWidth(110)
         mm.addWidget(self.max_min)
-        mm.addWidget(_label("'최대 통근 시간 이내만' 필터 기준", "hint"))
+        mm.addWidget(_label("‘통근 시간 초과 제외’ 기준 · 시간이 미확인인 공고는 표시합니다.", "hint"))
         mm.addStretch(1)
         f.addRow("최대 통근 시간", mm)
-        self.auto_commute = QCheckBox("수집할 때 모든 공고의 직선거리와 자동차 통근 시간을 계산 (끄면 '통근 조회'로 선택한 공고만)")
+        self.auto_commute = QCheckBox("수집할 때 직선거리와 자동차 통근 시간 계산 (API 키와 출발지 필요)")
         self.auto_commute.setChecked(s.auto_commute)
         f.addRow("자동 계산", self.auto_commute)
         col.addWidget(g)
@@ -608,7 +625,7 @@ class SettingsPage(QWidget):
         g = QGroupBox("잡플래닛 평점")
         f = QFormLayout(g)
         f.setHorizontalSpacing(18)
-        self.auto_rating = QCheckBox("수집할 때 함께 조회 (같은 회사는 한 번만, 시간이 조금 더 걸림)")
+        self.auto_rating = QCheckBox("수집할 때 기업 평점 조회 (같은 회사는 한 번만 조회)")
         self.auto_rating.setChecked(s.auto_rating)
         f.addRow("자동 조회", self.auto_rating)
         col.addWidget(g)
@@ -625,10 +642,10 @@ class SettingsPage(QWidget):
         dr.addWidget(_button("저장 공고 백업", self.backup_db, tip="jobs.db를 원하는 곳에 복사합니다"))
         dr.addStretch(1)
         f.addRow("", dr)
-        f.addRow("", _label("저장 공고·평점·설정은 jobs.db 한 파일에 저장됩니다. 최신 공고 목록과 자동차 통근 시간은 저장하지 않습니다.",
+        f.addRow("", _label("백업에는 저장 공고, 평점, 출발지 등 설정이 포함됩니다. API 키, 최신 공고 목록, 자동차 통근 시간은 포함되지 않습니다.",
                             "hint", wrap=True))
         col.addWidget(g)
-        col.addWidget(_label("수집 범위: 잡코리아·사람인·인크루트·캐치 공개 채용공고 · 마감 6개월 이내 국내 공고", "hint"))
+        col.addWidget(_label("국내 공고 중 6개월 이내 마감, 상시 채용, 마감일 미확인 공고를 수집합니다.", "hint"))
         col.addStretch(1)
         self._baseline = self._snapshot()
 
@@ -636,7 +653,7 @@ class SettingsPage(QWidget):
         return self.current(), self.api_key.text().strip().strip('"').strip("'")
 
     def is_dirty(self) -> bool:
-        return self._snapshot() != self._baseline
+        return bool(self.kw_entry.text().strip()) or self._snapshot() != self._baseline
 
     def reset(self) -> None:
         """저장하지 않은 입력을 버리고 저장된 설정으로 되돌린다."""
@@ -650,6 +667,7 @@ class SettingsPage(QWidget):
         self.career.setCurrentText(s.career)
         self.target_count.setValue(s.target_count)
         self.api_key.setText(config.KAKAO_REST_API_KEY)
+        self.mask_key()
         self.home.setText(s.home_address)
         self.max_min.setValue(s.max_commute_min)
         self.auto_commute.setChecked(s.auto_commute)
@@ -657,10 +675,20 @@ class SettingsPage(QWidget):
         self._baseline = self._snapshot()
 
     def _show_key_state(self):
-        if config.KAKAO_REST_API_KEY:
-            self.key_state.setText(f"저장됨 (…{config.KAKAO_REST_API_KEY[-4:]})")
+        key = self.api_key.text().strip().strip('"').strip("'")
+        if key != config.KAKAO_REST_API_KEY:
+            message = "설정을 저장하면 새 키가 적용됩니다." if key else "설정을 저장하면 키가 삭제됩니다."
+        elif not key:
+            message = "통근 조회에는 API 키가 필요합니다. 공고 수집과 평점 조회는 키 없이도 가능합니다."
+        elif not self.home.text().strip():
+            message = "API 키가 등록되어 있습니다. 통근을 조회하려면 출발지를 입력하세요."
         else:
-            self.key_state.setText("키 없음 — 공고 수집과 평점은 되지만, 직선거리·자동차 시간 계산은 꺼집니다")
+            message = "API 키가 등록되어 있습니다."
+        self.key_state.setText(message)
+
+    def mask_key(self):
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_toggle.setText("보기")
 
     def toggle_key(self):
         hidden = self.api_key.echoMode() == QLineEdit.EchoMode.Password
@@ -728,7 +756,8 @@ class SettingsPage(QWidget):
                           home_address=self.home.text().strip(), max_commute_min=self.max_min.value())
 
     def save(self, notify: bool = True) -> bool:
-        """설정 저장. '설정 저장' 버튼이면 완료를 알리고, 수집 시작 때는 조용히 저장한다."""
+        """저장 버튼이나 화면 이동·종료 시 저장을 선택한 경우에만 적용한다."""
+        self.add_kw()
         settings = self.current()
         errors = settings.validate()
         if errors:
@@ -736,8 +765,13 @@ class SettingsPage(QWidget):
             return False
         if not self.save_key():
             return False
-        self.win.ctrl.save_settings(settings)
+        try:
+            self.win.ctrl.save_settings(settings)
+        except sqlite3.Error as exc:
+            dialogs.error(self, "설정 저장 실패", f"설정을 저장하지 못했습니다.\n{short(exc)}\n{hint(exc)}")
+            return False
         self._baseline = self._snapshot()
+        self.mask_key()
         self.win.status("설정을 저장했습니다.")
         if notify:
             dialogs.info(self, "설정", "저장되었습니다.")

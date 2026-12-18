@@ -67,6 +67,9 @@ def selftest() -> list[str]:
         from qtui.region_map import MAP_FILE
         if not MAP_FILE.exists():
             problems.append(f"지도 데이터 없음: {MAP_FILE}")
+        from PySide6.QtGui import QImageReader
+        if not QImageReader(str(MAP_FILE.with_name("job_manager.ico"))).canRead():
+            problems.append("프로그램 아이콘을 읽을 수 없습니다.")
     except Exception as e:
         problems.append(f"지도 데이터 확인 실패: {e!r}")
     return problems

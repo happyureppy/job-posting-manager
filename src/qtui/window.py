@@ -11,8 +11,10 @@ import threading
 import time
 import traceback
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -61,7 +63,7 @@ class MainWindow(QMainWindow):
         h.setSpacing(0)
         side = QWidget()
         side.setFixedWidth(190)
-        side.setStyleSheet("background: #FFFFFF;")
+        side.setObjectName("sidebar")
         sv = QVBoxLayout(side)
         sv.setContentsMargins(0, 0, 0, 0)
         sv.setSpacing(0)
@@ -76,11 +78,14 @@ class MainWindow(QMainWindow):
         for name in self.NAV:
             QListWidgetItem(name, self.nav)
         sv.addWidget(self.nav, 1)
-        guide_btn = QPushButton("사용법")
-        guide_btn.setObjectName("navLink")
-        guide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        guide_btn.clicked.connect(lambda: self.show_guide(auto=False))
-        sv.addWidget(guide_btn)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(14, 12, 14, 16)
+        self.guide_btn = QPushButton("사용법")
+        self.guide_btn.setObjectName("guideButton")
+        self.guide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guide_btn.clicked.connect(lambda: self.show_guide(auto=False))
+        footer.addWidget(self.guide_btn)
+        sv.addLayout(footer)
         h.addWidget(side)
 
         self.stack = QStackedWidget()
@@ -95,7 +100,10 @@ class MainWindow(QMainWindow):
         self.nav.setCurrentRow(0)
 
         self.refresh()
-        self.status(f"저장 공고 {len(self.ctrl.saved)}건을 불러왔습니다. '수집 시작'을 누르세요.")
+        if self.ctrl.settings.validate():
+            self.status("설정에서 검색어와 수집 사이트를 확인하고 설정을 저장하세요.")
+        else:
+            self.status(f"저장 공고 {len(self.ctrl.saved)}건을 불러왔습니다. '수집 시작'을 누르세요.")
         if self.ctrl.storage.recovered_from:
             QTimer.singleShot(0, lambda: dialogs.warn(
                 self, "저장 파일 복구", "jobs.db 파일이 손상되어 새로 만들었습니다.\n"
@@ -115,6 +123,8 @@ class MainWindow(QMainWindow):
             return
         for page in (self.latest, self.saved):
             page.detail.save()
+        if self.stack.currentWidget() is self.settings:
+            self.settings.mask_key()
         self.stack.setCurrentIndex(row)
 
     def confirm_settings(self) -> bool:
@@ -146,6 +156,7 @@ class MainWindow(QMainWindow):
     def set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         self.latest.set_busy(busy)
+        self.saved.stop_btn.setVisible(busy)
         self.settings.setEnabled(not busy)
         for page in (self.latest, self.saved):
             page.commute_btn.setEnabled(not busy)
@@ -195,23 +206,28 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def start_collect(self) -> None:
-        """설정을 저장하고 수집을 시작한다. 자동 계산이 켜져 있으면 끝난 뒤 모든 공고의 통근도 계산한다."""
+        """마지막으로 저장한 조건으로 수집한다. 입력 중인 설정은 읽거나 저장하지 않는다."""
         if self.busy:
             return
-        if not self.settings.save(notify=False):
+        s = self.ctrl.settings
+        errors = s.validate()
+        if errors:
             self.go_settings()
+            self.status(" ".join(errors))
+            dialogs.warn(self, "수집 조건 확인", "\n".join(errors) + "\n조건을 정한 뒤 '설정 저장'을 누르세요.")
+            if not s.keywords:
+                self.settings.kw_entry.setFocus()
             return
-        settings = self.ctrl.settings.to_collect()
+        settings = s.to_collect()
         self.stop_event.clear()
         self.set_busy(True, "수집 중… (Chrome 창이 열립니다)")
         log = self.latest.write_log
         log("수집 → 상세 확인 → 잡플래닛 평점 순서로 진행합니다." if settings.with_rating else
             "수집 → 상세 확인 순서로 진행합니다. (잡플래닛 평점은 설정에서 끔)")
         log(f"수집 시작: 검색어 {', '.join(settings.keywords)} / {'+'.join(SITE_NAMES[s] for s in settings.sources)}")
-        s = self.ctrl.settings
         has_home = bool(s.auto_commute and s.home_address and config.KAKAO_REST_API_KEY)
         if not s.auto_commute:
-            log("통근 계산: 끔 (선택한 공고만 '통근 조회' 버튼으로 계산할 수 있습니다)")
+            log("자동 통근 계산이 꺼져 있습니다. 필요할 때 '통근 조회'를 누르세요.")
         elif not has_home:
             log("통근 계산: 출발지나 카카오 API 키가 없어 건너뜁니다")
 
@@ -350,7 +366,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         except Exception as e:
-            log_exception("창 닫기(설정 확인)", e)
+            event.ignore()
+            dialogs.error(self, "설정 확인", _error_text("창 닫기(설정 확인)", e))
+            return
         self.stop_event.set()
         self.timer.stop()
         for step in (self.latest.detail.save, self.saved.detail.save, self.ctrl.storage.close):
@@ -368,6 +386,7 @@ def make_app() -> QApplication:
     """밝은 스타일을 입힌 QApplication."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("채용공고 관리")
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("job_manager.ico"))))
     app.setStyle("Fusion")
     try:
         from PySide6.QtCore import Qt

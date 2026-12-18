@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "job-manager"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 FROZEN = bool(getattr(sys, "frozen", False))
 
 SRC_DIR = Path(__file__).resolve().parent

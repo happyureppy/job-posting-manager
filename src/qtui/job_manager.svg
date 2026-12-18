@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="case" x2="0.25" y2="1">
+      <stop stop-color="#247BEE"/>
+      <stop offset="1" stop-color="#103B9C"/>
+    </linearGradient>
+    <linearGradient id="lid" x2="0.2" y2="1">
+      <stop stop-color="#60BDFF"/>
+      <stop offset="1" stop-color="#297BFA"/>
+    </linearGradient>
+    <linearGradient id="badge" x2="0.3" y2="1">
+      <stop stop-color="#52EBC6"/>
+      <stop offset="1" stop-color="#00B390"/>
+    </linearGradient>
+  </defs>
+  <path d="M76 73V48Q76 17 107 17H143Q174 17 174 48V73H151V49Q151 39 141 39H109Q99 39 99 49V73Z" fill="#123980"/>
+  <rect x="9" y="58" width="232" height="162" rx="32" fill="url(#case)"/>
+  <path d="M9 96H241V126Q241 139 226 142L132 161Q125 163 118 161L24 142Q9 139 9 126Z" fill="#113CA4"/>
+  <path d="M9 90Q9 58 41 58H209Q241 58 241 90V116Q241 130 226 133L132 152Q125 154 118 152L24 133Q9 130 9 116Z" fill="url(#lid)"/>
+  <rect x="108" y="124" width="34" height="45" rx="10" fill="#F4FAFF"/>
+  <circle cx="191" cy="188" r="60" fill="#0D3284"/>
+  <circle cx="191" cy="188" r="51" fill="url(#badge)"/>
+  <path d="M165 188L184 207L218 170" stroke="white" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

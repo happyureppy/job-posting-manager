@@ -68,6 +68,7 @@ class Controller:
             if isinstance(value, list) and not all(isinstance(v, str) for v in value):
                 continue
             setattr(s, name, value)
+        s.sources = list(dict.fromkeys(source for source in s.sources if source in SCRAPERS))
         # 이전 버전 설정에는 없던 수집 사이트는 한 번 켜 준다
         known = self.storage.get_setting("known_sources")
         changes = {}

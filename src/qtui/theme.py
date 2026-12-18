@@ -115,10 +115,14 @@ QLabel#regionSummary {{ font-weight: 700; color: {BLUE}; font-size: 10.5pt; }}
 QLabel#stepNum {{ background: {BLUE}; color: #FFFFFF; border-radius: 14px; font-weight: 700; }}
 QLabel#stepHead {{ font-weight: 700; font-size: 10.5pt; }}
 QWidget#guideBody {{ background: #FFFFFF; }}
-QPushButton#navLink {{
-    background: transparent; border: none; color: {MUTED}; text-align: left; padding: 10px 20px; margin: 0 0 10px 0;
+QWidget#sidebar {{ background: #FFFFFF; border-right: 1px solid {LINE}; }}
+QPushButton#guideButton {{
+    background: {BLUE}; color: #FFFFFF; border: 2px solid {BLUE};
+    min-height: 30px; border-radius: 5px; font-size: 12pt; font-weight: 700; padding: 8px 12px;
 }}
-QPushButton#navLink:hover {{ color: {BLUE}; }}
+QPushButton#guideButton:hover {{ background: {BLUE_DARK}; border-color: {BLUE_DARK}; }}
+QPushButton#guideButton:pressed {{ background: #103865; border-color: #103865; }}
+QPushButton#guideButton:focus {{ border-color: #78B8FF; }}
 
 QLabel#detailTitle {{ font-size: 12.5pt; font-weight: 700; }}
 QLabel#detailCompany {{ color: {BLUE}; font-weight: 700; }}
@@ -170,18 +174,18 @@ def stylesheet() -> str:
         return QSS
     return QSS + f"""
 QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox::down-arrow {{ image: url({d}/down.png); width: 10px; height: 10px; }}
+QComboBox::down-arrow {{ image: url("{d}/down.png"); width: 10px; height: 10px; }}
 QSpinBox {{ padding-right: 22px; }}
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border; width: 20px; border: none; background: transparent;
 }}
 QSpinBox::up-button {{ subcontrol-position: top right; }}
 QSpinBox::down-button {{ subcontrol-position: bottom right; }}
-QSpinBox::up-arrow {{ image: url({d}/up.png); width: 9px; height: 9px; }}
-QSpinBox::down-arrow {{ image: url({d}/down.png); width: 9px; height: 9px; }}
-QCheckBox::indicator:checked {{ image: url({d}/check.png); }}
+QSpinBox::up-arrow {{ image: url("{d}/up.png"); width: 9px; height: 9px; }}
+QSpinBox::down-arrow {{ image: url("{d}/down.png"); width: 9px; height: 9px; }}
+QCheckBox::indicator:checked {{ image: url("{d}/check.png"); }}
 QTableView::indicator {{ width: 16px; height: 16px; border: 1px solid #B8BCC2; border-radius: 4px; background: #FFFFFF; }}
-QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url({d}/check.png); }}
+QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; image: url("{d}/check.png"); }}
 QTableView::indicator:hover {{ border-color: {BLUE}; }}
 """
 

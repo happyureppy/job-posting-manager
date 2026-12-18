@@ -29,6 +29,7 @@ jobs:
         run: >
           python -m PyInstaller --onefile --windowed --name JobManager --paths src
           --collect-data selenium --collect-submodules selenium
+          --icon src/qtui/job_manager.ico --add-data "src/qtui/job_manager.ico;qtui"
           --add-data "src/qtui/korea_map.json;qtui" --exclude-module tkinter src/main.py
       - name: Verify executable and checksum
         run: |

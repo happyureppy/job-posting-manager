@@ -125,6 +125,8 @@ def main() -> int:
     pump(0.6)
 
     print("[스타일]")
+    check(all(not win.windowIcon().pixmap(size, size).isNull() for size in (16, 32, 48, 256)),
+          "메인 창 아이콘을 작은 크기와 큰 크기로 표시할 수 있다")
     check("check.png" in app.styleSheet() and "down.png" in app.styleSheet(), "화살표·체크 그림이 스타일에 들어감")
 
     check(app.palette().color(QPalette.ColorRole.Base) == QColor("#FFFFFF"), "다크 모드여도 밝은 팔레트")
@@ -142,12 +144,17 @@ def main() -> int:
     win.show_guide(auto=True)
     check(len(GUIDES) == n, "다음 실행부터는 자동으로 뜨지 않음")
     ANSWERS["guide"] = "unhide"
-    win.show_guide(auto=False)
+    check(win.guide_btn.width() >= 150 and win.guide_btn.height() >= 48, "왼쪽 하단 사용법 버튼 크기")
+    win.guide_btn.click()
     check(len(GUIDES) == n + 1 and GUIDES[-1].hide_box.isChecked() is False
           and win.ctrl.storage.get_setting("guide_hidden", True) is False, "왼쪽 메뉴 '사용법'으로 다시 보고, 체크를 풀 수 있다")
     ANSWERS["guide"] = "close"
     win.nav.setCurrentRow(0)
 
+    win.start_collect()
+    check(not win.busy and win.stack.currentWidget() is win.settings and CALLS[-1][0] == "warn",
+          "검색 조건이 없으면 수집하지 않고 설정으로 이동")
+    win.nav.setCurrentRow(0)
     print("[수집 결과 표시]")
     win.ctrl.settings.home_address = "테스트역"
     win.ctrl.home = Geo(37.50, 127.00, "place")
@@ -261,7 +268,11 @@ def main() -> int:
     pump()
     check(all(not (j.commute and j.commute.drive_min and j.commute.drive_min > 60) for j in page.model.jobs),
           "최대 통근 시간 이내만")
-    page.within.setChecked(False)
+    win.ctrl.settings.max_commute_min = 0
+    win.refresh()
+    check(not page.within.isChecked() and not page.within.isEnabled(), "제한 없음이면 통근 필터 해제")
+    win.ctrl.settings.max_commute_min = 60
+    win.refresh()
     page.sort.setCurrentText("마감 임박순")
     page.table.clearSelection()
     pump()
@@ -293,8 +304,10 @@ def main() -> int:
     st.add_kw()
     check(st.kw_list.count() == 1, "같은 검색어는 한 번만")
     st.api_key.setText("짧은키")
+    check("새 키" in st.key_state.text(), "키 편집 중에는 저장 전 상태로 안내")
     check(not st.save(notify=False) and CALLS[-1][0] == "warn", "키 형식이 틀리면 저장하지 않고 안내")
     st.api_key.setText("")
+    check("키 없이도" in st.key_state.text(), "키 입력을 되돌리면 안내 복원")
     check([b.text() for b in st.src_boxes.values()] == ["잡코리아", "사람인", "인크루트", "캐치"], "수집 사이트 4곳")
     for box in st.src_boxes.values():
         box.setChecked(False)
@@ -431,6 +444,8 @@ def main() -> int:
           "바뀐 것이 없으면 묻지 않고 이동")
     win.nav.setCurrentRow(2)
     saved_count = win.ctrl.settings.target_count
+    st.kw_entry.setText("저장 전 검색어")
+    check(st.is_dirty(), "추가 버튼을 누르지 않은 검색어도 변경으로 감지")
     st.target_count.setValue(saved_count + 10)
     check(st.is_dirty(), "값을 바꾸면 '바뀜'")
     ANSWERS["ask_save"] = "cancel"
@@ -471,13 +486,18 @@ def main() -> int:
     window.collect = lambda s, log, stop: (log("가짜 수집 1페이지"),
                                            CollectResult(fresh, 9, {"jobkorea:임베디드": "ok"}, {"search": 1.0}))[1]
     win.ctrl.settings.auto_commute = False
+    writes = win.ctrl.storage.conn.total_changes
     win.start_collect()
+    check(not win.ctrl.settings.auto_commute and win.ctrl.storage.conn.total_changes == writes,
+          "수집 시작은 설정 화면의 값을 다시 저장하지 않음")
+    check(not win.saved.stop_btn.isHidden() and not win.settings.isEnabled(), "작업 중 저장 공고에서도 중지 가능")
     check(win.busy and not win.latest.start_btn.isEnabled(), "수집 중에는 '수집 시작'이 꺼진다")
     for _ in range(100):
         pump(0.05)
         if not win.busy:
             break
     check(not win.busy and win.latest.model.rowCount() == 3, "수집이 끝나면 결과 3건 표시")
+    check(win.saved.stop_btn.isHidden() and win.settings.isEnabled(), "완료 후 중지 버튼 숨김 및 설정 복원")
     check("가짜 수집 1페이지" in win.latest.log.toPlainText(), "작업 스레드의 로그가 화면에 표시")
 
     win._handle("collected", CollectResult([], 0, {"jobkorea:개발": "timeout", "catch:개발": "error"}, {}))
